@@ -2,9 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-
-const _topPins = ['13', '12', '11', '10', '9', '8', '7', '6', '5', '4'];
-const _bottomPins = ['A0', 'A1', 'A2', 'A3', 'A4', 'A5', '5V', 'GND', '3V3', 'RST'];
+import '../engine/components.dart' show boardBottomRow, boardPinPos, boardTopRow;
 
 /// Illustration vectorielle de la carte Arduino Uno.
 class ArduinoBoard extends StatelessWidget {
@@ -141,19 +139,19 @@ class _ArduinoBoardPainter extends CustomPainter {
       ..strokeWidth = 0.7
       ..color = const Color(0xFF8F6F1F);
     final holeInner = Paint()..color = const Color(0xFF6F5415);
-    for (var i = 0; i < _topPins.length; i++) {
-      final x = 110.0 + i * 20;
-      _text(canvas, _topPins[i], Offset(x, 20.5), size: 6.4, align: TextAlign.center, color: const Color(0xE6E9FBF9));
-      canvas.drawCircle(Offset(x, 39), 3.4, holeOuter);
-      canvas.drawCircle(Offset(x, 39), 3.4, holeStroke);
-      canvas.drawCircle(Offset(x, 39), 1.3, holeInner);
+    for (final label in boardTopRow) {
+      final pos = boardPinPos[label]!;
+      _text(canvas, label, Offset(pos.dx, pos.dy - 18.5), size: 5.8, align: TextAlign.center, color: const Color(0xE6E9FBF9));
+      canvas.drawCircle(pos, 3.2, holeOuter);
+      canvas.drawCircle(pos, 3.2, holeStroke);
+      canvas.drawCircle(pos, 1.2, holeInner);
     }
-    for (var i = 0; i < _bottomPins.length; i++) {
-      final x = 110.0 + i * 20;
-      canvas.drawCircle(Offset(x, 189), 3.4, holeOuter);
-      canvas.drawCircle(Offset(x, 189), 3.4, holeStroke);
-      canvas.drawCircle(Offset(x, 189), 1.3, holeInner);
-      _text(canvas, _bottomPins[i], Offset(x, 203.5), size: 6.2, align: TextAlign.center, color: const Color(0xE6E9FBF9));
+    for (final label in boardBottomRow) {
+      final pos = boardPinPos[label]!;
+      canvas.drawCircle(pos, 3.4, holeOuter);
+      canvas.drawCircle(pos, 3.4, holeStroke);
+      canvas.drawCircle(pos, 1.3, holeInner);
+      _text(canvas, label, Offset(pos.dx, pos.dy + 14.5), size: 6.2, align: TextAlign.center, color: const Color(0xE6E9FBF9));
     }
 
     // Bouton de réinitialisation.

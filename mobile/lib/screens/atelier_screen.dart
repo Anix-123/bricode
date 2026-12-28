@@ -27,7 +27,10 @@ class _AtelierScreenState extends State<AtelierScreen> {
   late String _lessonSlug;
   late String _source;
   Interpreter? _interpreter;
+  String _mode = 'lesson';
+  int _lastSavedRevision = 0;
 
+  bool get _labMode => _mode == 'lab';
   AppState get state => widget.state;
 
   @override
@@ -53,6 +56,7 @@ class _AtelierScreenState extends State<AtelierScreen> {
     _source = initial.source;
     _controller = ArduinoEditingController(text: initial.code);
     _board = VirtualBoard(state.curriculum.preset(_presetId));
+    _board.addListener(_handleBoardChanged);
     state.addListener(_handleStateChange);
   }
 
@@ -61,6 +65,7 @@ class _AtelierScreenState extends State<AtelierScreen> {
     state.removeListener(_handleStateChange);
     _interpreter?.stop();
     _interpreter = null;
+    _board.removeListener(_handleBoardChanged);
     _board.dispose();
     _controller.dispose();
     super.dispose();
@@ -87,10 +92,16 @@ class _AtelierScreenState extends State<AtelierScreen> {
   }
 
   void _applyDraft(Draft next) {
+    final wasLab = _labMode;
+    if (wasLab) _persistLab();
+    _mode = 'lesson';
     final oldBoard = _board;
     _stopCurrent();
-    if (next.presetId != _presetId) {
-      _board = VirtualBoard(state.curriculum.preset(next.presetId));
+    if (next.presetId != _presetId || wasLab) {
+      final board = VirtualBoard(state.curriculum.preset(next.presetId));
+      oldBoard.removeListener(_handleBoardChanged);
+      board.addListener(_handleBoardChanged);
+      _board = board;
       // L'ancien panneau se retire au prochain frame : on libère la carte juste après.
       WidgetsBinding.instance.addPostFrameCallback((_) => oldBoard.dispose());
     } else {
@@ -121,11 +132,69 @@ class _AtelierScreenState extends State<AtelierScreen> {
   }
 
   void _onCodeChanged(String value) {
+    if (_labMode) {
+      _persistLab(code: value);
+      return;
+    }
     final next = Draft(presetId: _presetId, code: value, source: 'custom', lessonSlug: _lessonSlug);
     state.saveDraft(next);
     if (_source != 'custom') {
       setState(() => _source = 'custom');
     }
+  }
+
+  /// Sauvegarde le labo (composants, fils et code) sur le téléphone.
+  void _persistLab({String? code}) {
+    if (!_labMode) return;
+    state.saveLab(LabContent(
+      code: code ?? _controller.text,
+      components: _board.components.map((component) => component.copy()).toList(),
+      wires: List<Wire>.of(_board.wires),
+    ));
+  }
+
+  void _handleBoardChanged() {
+    if (!_labMode) return;
+    if (_board.revision == _lastSavedRevision) return;
+    _lastSavedRevision = _board.revision;
+    _persistLab();
+  }
+
+  void _switchBoard(VirtualBoard next) {
+    final oldBoard = _board;
+    oldBoard.removeListener(_handleBoardChanged);
+    next.addListener(_handleBoardChanged);
+    _board = next;
+    WidgetsBinding.instance.addPostFrameCallback((_) => oldBoard.dispose());
+  }
+
+  void _openLab() {
+    if (_labMode) return;
+    _stopCurrent();
+    final saved = state.loadLab();
+    final board = VirtualBoard(Preset(
+      id: 'lab',
+      label: 'Labo',
+      description: 'Montage libre : à toi de choisir les composants et de les relier.',
+      components: saved.components,
+      wires: saved.wires,
+    ));
+    _switchBoard(board);
+    _lastSavedRevision = board.revision;
+    _mode = 'lab';
+    _controller.value = TextEditingValue(text: saved.code, selection: TextSelection.collapsed(offset: saved.code.length));
+    if (mounted) setState(() {});
+  }
+
+  void _openLessons() {
+    if (!_labMode) return;
+    _persistLab();
+    _stopCurrent();
+    _switchBoard(VirtualBoard(state.curriculum.preset(_presetId)));
+    _mode = 'lesson';
+    final draft = state.savedDraft ?? state.defaultDraft();
+    _controller.value = TextEditingValue(text: draft.code, selection: TextSelection.collapsed(offset: draft.code.length));
+    if (mounted) setState(() {});
   }
 
   void _run() {
@@ -201,7 +270,7 @@ class _AtelierScreenState extends State<AtelierScreen> {
                       children: [
                         Expanded(flex: 11, child: _buildEditor()),
                         const SizedBox(width: 18),
-                        Expanded(flex: 9, child: SimulatorPanel(board: _board, preset: preset)),
+                        Expanded(flex: 9, child: SimulatorPanel(board: _board, labMode: _labMode)),
                       ],
                     )
                   else
@@ -210,7 +279,7 @@ class _AtelierScreenState extends State<AtelierScreen> {
                       children: [
                         _buildEditor(),
                         const SizedBox(height: 16),
-                        SimulatorPanel(board: _board, preset: preset),
+                        SimulatorPanel(board: _board, labMode: _labMode),
                       ],
                     ),
                 ],
@@ -228,7 +297,10 @@ class _AtelierScreenState extends State<AtelierScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          _buildModeSwitch(),
+          const SizedBox(height: 10),
+          if (!_labMode)
+            Row(
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
@@ -277,7 +349,12 @@ class _AtelierScreenState extends State<AtelierScreen> {
             ],
           ),
           const SizedBox(height: 10),
-          Text(preset.description, style: kBody.copyWith(fontSize: 13.5, color: AppColors.muted)),
+          Text(
+            _labMode
+                ? 'Labo : ajoute des composants, relie les fils à la main, puis teste ton programme. Tout reste dans ton téléphone.'
+                : preset.description,
+            style: kBody.copyWith(fontSize: 13.5, color: AppColors.muted),
+          ),
           const SizedBox(height: 12),
           ListenableBuilder(
             listenable: _board,
@@ -307,6 +384,53 @@ class _AtelierScreenState extends State<AtelierScreen> {
     );
   }
 
+  Widget _buildModeSwitch() {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(color: AppColors.paper2, borderRadius: BorderRadius.circular(12)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _modeButton('Montages', Icons.menu_book_rounded, !_labMode, _openLessons),
+            _modeButton('Labo', Icons.science_rounded, _labMode, _openLab),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeButton(String label, IconData icon, bool active, VoidCallback onTap) {
+    return Material(
+      color: active ? AppColors.card : Colors.transparent,
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: active ? AppColors.orangeInk : AppColors.muted),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'DMSans',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                  color: active ? AppColors.ink : AppColors.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEditor() {
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
@@ -331,7 +455,7 @@ class _AtelierScreenState extends State<AtelierScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'croquis.ino',
+                      _labMode ? 'labo.ino' : 'croquis.ino',
                       overflow: TextOverflow.ellipsis,
                       style: kMono.copyWith(fontSize: 12.5, color: const Color(0xFF9BA9A2)),
                     ),
@@ -340,17 +464,31 @@ class _AtelierScreenState extends State<AtelierScreen> {
                   const SizedBox(width: 4),
                   const Text('Sauvegardé', style: TextStyle(fontFamily: 'DMSans', fontWeight: FontWeight.w500, fontSize: 11.5, color: Color(0xFF7E9389))),
                   const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(color: const Color(0xFF1B2824), borderRadius: BorderRadius.circular(10)),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _sourceButton('Départ', 'starter'),
-                        _sourceButton('Solution', 'solution'),
-                      ],
+                  if (_labMode)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                      decoration: BoxDecoration(color: const Color(0xFF1B2824), borderRadius: BorderRadius.circular(10)),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.science_rounded, size: 13, color: Color(0xFFFFB38F)),
+                          SizedBox(width: 5),
+                          Text('Labo', style: TextStyle(fontFamily: 'DMSans', fontWeight: FontWeight.w700, fontSize: 11.5, color: Color(0xFFFFB38F))),
+                        ],
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(color: const Color(0xFF1B2824), borderRadius: BorderRadius.circular(10)),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _sourceButton('Départ', 'starter'),
+                          _sourceButton('Solution', 'solution'),
+                        ],
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),

@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bricode_mobile/data/curriculum.dart';
+import 'package:bricode_mobile/engine/components.dart';
 import 'package:bricode_mobile/main.dart';
+import 'package:bricode_mobile/widgets/arduino_board.dart';
 import 'package:bricode_mobile/state/app_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,5 +71,50 @@ void main() {
     expect(find.text('Écris. Simule. Recommence.'), findsOneWidget);
     expect(find.textContaining('pinMode(LED_BUILTIN, OUTPUT);'), findsWidgets);
     expect(find.text('À l’arrêt'), findsOneWidget);
+  });
+
+  testWidgets('le Labo ajoute un composant et relie deux bornes par un fil', (tester) async {
+    await bootApp(tester);
+    await tester.tap(find.text('Atelier'));
+    await tester.pump(const Duration(milliseconds: 160));
+
+    await tester.tap(find.text('Labo'));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.text('Labo · ton montage'), findsOneWidget);
+    expect(find.text('Ton labo est vide.'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('LED'));
+    await tester.tap(find.text('LED'));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.text('LED rouge'), findsOneWidget);
+    expect(find.text('Branchement à compléter'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('+'));
+    await tester.tap(find.text('+'));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.ensureVisible(find.text('−'));
+    await tester.tap(find.text('−'));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.text('1 fil'), findsOneWidget);
+
+    // Un fil vers la broche 8 de la carte.
+    await tester.ensureVisible(find.byType(ArduinoBoard));
+    await tester.pump(const Duration(milliseconds: 160));
+    final rect = tester.getRect(find.byType(ArduinoBoard));
+    final scale = rect.width / 360;
+    final pin8 = boardPinPos['8']!;
+    await tester.tapAt(rect.topLeft + Offset(pin8.dx * scale, pin8.dy * scale));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.ensureVisible(find.text('+'));
+    await tester.tap(find.text('+'));
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(find.text('2 fils'), findsOneWidget);
+    expect(find.textContaining('relie la borne − à GND'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('bricode.labo.v1');
+    expect(saved, isNotNull);
+    expect(saved, contains('"led1"'));
+    expect(saved, contains('"anode"'));
   });
 }

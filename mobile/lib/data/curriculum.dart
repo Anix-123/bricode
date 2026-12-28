@@ -2,16 +2,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
 
 class SimComponent {
-  final String id;
-  final String type;
-  final String label;
-  final Object? pin;
-  final String? color;
-  final String? mode;
-  final int cols;
-  final int rows;
-
-  const SimComponent({
+  SimComponent({
     required this.id,
     required this.type,
     required this.label,
@@ -21,6 +12,15 @@ class SimComponent {
     this.cols = 16,
     this.rows = 2,
   });
+
+  String id;
+  String type;
+  String label;
+  Object? pin;
+  String? color;
+  String? mode;
+  int cols;
+  int rows;
 
   factory SimComponent.fromJson(Map<String, dynamic> json) => SimComponent(
         id: json['id'] as String,
@@ -32,6 +32,72 @@ class SimComponent {
         cols: (json['cols'] as num?)?.toInt() ?? 16,
         rows: (json['rows'] as num?)?.toInt() ?? 2,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type,
+        'label': label,
+        'pin': pin,
+        if (color != null) 'color': color,
+        if (mode != null) 'mode': mode,
+        'cols': cols,
+        'rows': rows,
+      };
+
+  SimComponent copy() => SimComponent(
+        id: id,
+        type: type,
+        label: label,
+        pin: pin,
+        color: color,
+        mode: mode,
+        cols: cols,
+        rows: rows,
+      );
+}
+
+/// Extrémité d'un fil : une borne de la carte ou une borne d'un composant.
+class WireEnd {
+  const WireEnd.board(this.pin) : part = null, terminal = null;
+  const WireEnd.part(this.part, this.terminal) : pin = null;
+
+  final String? pin;
+  final String? part;
+  final String? terminal;
+
+  bool get isBoard => pin != null;
+
+  String get key => isBoard ? 'board:$pin' : 'part:$part:$terminal';
+
+  factory WireEnd.fromJson(Map<String, dynamic> json) {
+    if (json['kind'] == 'board') return WireEnd.board(json['pin'] as String);
+    return WireEnd.part(json['part'] as String, json['terminal'] as String);
+  }
+
+  Map<String, dynamic> toJson() =>
+      isBoard ? {'kind': 'board', 'pin': pin} : {'kind': 'part', 'part': part, 'terminal': terminal};
+
+  @override
+  bool operator ==(Object other) => other is WireEnd && other.key == key;
+
+  @override
+  int get hashCode => key.hashCode;
+}
+
+class Wire {
+  const Wire({required this.id, required this.from, required this.to});
+
+  final String id;
+  final WireEnd from;
+  final WireEnd to;
+
+  factory Wire.fromJson(Map<String, dynamic> json) => Wire(
+        id: json['id'] as String,
+        from: WireEnd.fromJson(json['from'] as Map<String, dynamic>),
+        to: WireEnd.fromJson(json['to'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {'id': id, 'from': from.toJson(), 'to': to.toJson()};
 }
 
 class Preset {
@@ -40,7 +106,10 @@ class Preset {
   final String description;
   final List<SimComponent> components;
 
-  const Preset({required this.id, required this.label, required this.description, required this.components});
+  /// Fils du montage. Absent : le câblage est déduit des broches (pin) de chaque composant.
+  final List<Wire>? wires;
+
+  const Preset({required this.id, required this.label, required this.description, required this.components, this.wires});
 
   factory Preset.fromJson(Map<String, dynamic> json) => Preset(
         id: json['id'] as String,

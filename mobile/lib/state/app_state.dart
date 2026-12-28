@@ -4,6 +4,30 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/curriculum.dart';
+import '../engine/components.dart';
+
+const String defaultLabCode = '''// Labo : câble ton montage, puis écris ton programme ici.
+// Exemple : la LED intégrée clignote, même sans aucun fil.
+void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(LED_BUILTIN, HIGH);
+  delay(500);
+  digitalWrite(LED_BUILTIN, LOW);
+  delay(500);
+}
+''';
+
+/// Contenu du labo : composants, fils et code, conservés sur le téléphone.
+class LabContent {
+  const LabContent({required this.components, required this.wires, required this.code});
+
+  final List<SimComponent> components;
+  final List<Wire> wires;
+  final String code;
+}
 
 class Draft {
   const Draft({required this.presetId, required this.code, required this.source, required this.lessonSlug});
@@ -47,6 +71,7 @@ class AppState extends ChangeNotifier {
 
   static const String progressKey = 'bricode.progress.v1';
   static const String draftKey = 'bricode.atelier.v1';
+  static const String labKey = 'bricode.labo.v1';
 
   final Curriculum curriculum;
 
@@ -191,6 +216,97 @@ class AppState extends ChangeNotifier {
     if (tabIndex == index) return;
     tabIndex = index;
     notifyListeners();
+  }
+
+  LabContent loadLab() {
+    final raw = _prefs?.getString(labKey);
+    final empty = LabContent(components: [], wires: [], code: defaultLabCode);
+    if (raw == null) return empty;
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic>) return empty;
+      final components = <SimComponent>[];
+      final rawComponents = data['components'];
+      if (rawComponents is List) {
+        for (final item in rawComponents) {
+          if (item is! Map<String, dynamic>) continue;
+          final id = item['id'];
+          final type = item['type'];
+          if (id is! String || type is! String || !isKnownComponentType(type)) continue;
+          if (components.any((component) => component.id == id)) continue;
+          final base = createComponent(type, id);
+          final label = item['label'];
+          final color = item['color'];
+          final cols = item['cols'];
+          final rows = item['rows'];
+          components.add(SimComponent(
+            id: id,
+            type: type,
+            label: label is String ? label : base.label,
+            pin: '',
+            color: color == 'red' || color == 'yellow' || color == 'green' || color == 'amber' ? color as String : base.color,
+            mode: base.mode,
+            cols: cols is num ? cols.toInt() : base.cols,
+            rows: rows is num ? rows.toInt() : base.rows,
+          ));
+        }
+      }
+      final partTerminals = {
+        for (final component in components)
+          component.id: {for (final terminal in terminalsOf(component.type)) terminal.id},
+      };
+      WireEnd? parseEnd(Object? raw) {
+        if (raw is! Map<String, dynamic>) return null;
+        if (raw['kind'] == 'board') {
+          final pin = raw['pin'];
+          if (pin is String && boardTerminalIds.contains(pin)) return WireEnd.board(pin);
+          return null;
+        }
+        if (raw['kind'] == 'part') {
+          final part = raw['part'];
+          final terminal = raw['terminal'];
+          if (part is String && terminal is String && (partTerminals[part]?.contains(terminal) ?? false)) {
+            return WireEnd.part(part, terminal);
+          }
+        }
+        return null;
+      }
+
+      final wires = <Wire>[];
+      final rawWires = data['wires'];
+      if (rawWires is List) {
+        for (final item in rawWires) {
+          if (item is! Map<String, dynamic>) continue;
+          final id = item['id'];
+          final from = parseEnd(item['from']);
+          final to = parseEnd(item['to']);
+          if (id is! String || from == null || to == null) continue;
+          if (wires.any((wire) => wire.id == id)) continue;
+          wires.add(Wire(id: id, from: from, to: to));
+        }
+      }
+      final rawCode = data['code'];
+      return LabContent(components: components, wires: wires, code: rawCode is String ? rawCode : defaultLabCode);
+    } catch (_) {
+      return empty;
+    }
+  }
+
+  Future<void> saveLab(LabContent lab) async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    try {
+      await prefs.setString(
+        labKey,
+        jsonEncode({
+          'code': lab.code,
+          'components': lab.components.map((component) => component.toJson()).toList(),
+          'wires': lab.wires.map((wire) => wire.toJson()).toList(),
+        }),
+      );
+    } catch (_) {
+      // Stockage local indisponible : le labo reste en mémoire.
+    }
   }
 
   Future<void> saveDraft(Draft draft) async {

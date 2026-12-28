@@ -1,7 +1,7 @@
 name: bricode_mobile
 description: "Bricode — apprendre les bases de l'Arduino avec un IDE et un simulateur hors ligne."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.14.4

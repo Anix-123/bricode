@@ -1,7 +1,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../data/curriculum.dart';
-import 'pins.dart';
+import 'components.dart';
+import 'wiring.dart';
 
 class LcdState {
   int cols;
@@ -21,29 +22,39 @@ class LcdState {
   });
 }
 
-/// Carte Arduino virtuelle : broches, composants du montage et état visible.
+const List<({String color, String label})> ledVariants = [
+  (color: 'red', label: 'LED rouge'),
+  (color: 'yellow', label: 'LED jaune'),
+  (color: 'green', label: 'LED verte'),
+  (color: 'amber', label: 'LED orange'),
+];
+
+/// Carte Arduino virtuelle : broches, composants du montage, fils et état visible.
 class VirtualBoard extends ChangeNotifier {
   VirtualBoard(this.preset) {
-    for (final component in preset.components) {
-      if (component.type == 'button') buttonStates[component.id] = false;
-      if (component.type == 'potentiometer') potValues[component.id] = 50;
-      if (component.type == 'light') lightValues[component.id] = 80;
-      if (component.type == 'lcd') {
-        final cols = component.cols;
-        final rows = component.rows;
-        lcd = LcdState(
-          cols: cols,
-          rows: rows,
-          lines: List.generate(rows, (_) => ' ' * cols),
-        );
-      }
-    }
+    _components = preset.components.map((component) => component.copy()).toList();
+    // Un montage de leçon n'a pas de fils explicites : on les déduit des broches.
+    _presetWires = preset.wires?.map((wire) => Wire(id: wire.id, from: wire.from, to: wire.to)).toList();
+    final origin = _presetWires;
+    _wires = origin != null
+        ? origin.map((wire) => Wire(id: wire.id, from: wire.from, to: wire.to)).toList()
+        : defaultWires(_components);
+    _syncComponentState();
   }
 
   static const int maxSerialLines = 350;
 
   final Preset preset;
-  List<SimComponent> get components => preset.components;
+  late List<SimComponent> _components;
+  late List<Wire> _wires;
+  List<Wire>? _presetWires;
+  int _wireSeq = 0;
+
+  List<SimComponent> get components => _components;
+  List<Wire> get wires => _wires;
+  List<String> get diagnostics => diagnoseWiring(_components, _wires);
+  int revision = 0;
+  final Map<String, int> ledLevels = {};
 
   bool running = false;
   int time = 0;
@@ -68,6 +79,145 @@ class VirtualBoard extends ChangeNotifier {
 
   int servoAngle = 0;
   int? servoAttachedPin;
+
+  NetAnalysis _net() => analyzeWiring(_components, _wires);
+
+  void _bump() => revision += 1;
+
+  void _notify() {
+    _refreshState();
+    notifyListeners();
+  }
+
+  /// Recalcule l'état visible : niveaux des LED, support des boutons, LCD.
+  void _refreshState() {
+    final net = _net();
+    ledLevels.clear();
+    for (final component in _components) {
+      if (component.type == 'led') ledLevels[component.id] = ledLevel(net, component, outputs);
+    }
+  }
+
+  void _syncComponentState() {
+    for (final c in _components) {
+      if (c.type == 'button' && !buttonStates.containsKey(c.id)) buttonStates[c.id] = false;
+      if (c.type == 'potentiometer' && !potValues.containsKey(c.id)) potValues[c.id] = 50;
+      if (c.type == 'light' && !lightValues.containsKey(c.id)) lightValues[c.id] = 80;
+      if (c.type == 'lcd') {
+        final cols = c.cols;
+        final rows = c.rows;
+        final screen = lcd;
+        if (screen == null || screen.cols != cols || screen.rows != rows) {
+          lcd = LcdState(
+            cols: cols,
+            rows: rows,
+            lines: List.generate(rows, (_) => ' ' * cols),
+          );
+        }
+      }
+    }
+    final ids = {for (final c in _components) c.id};
+    buttonStates.removeWhere((id, _) => !ids.contains(id));
+    potValues.removeWhere((id, _) => !ids.contains(id));
+    lightValues.removeWhere((id, _) => !ids.contains(id));
+    if (lcd != null && !_components.any((c) => c.type == 'lcd')) lcd = null;
+    _refreshState();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Câblage et composants (atelier et labo)
+  // ---------------------------------------------------------------------------
+
+  void setWires(List<Wire> wires) {
+    _wires = wires.map((wire) => Wire(id: wire.id, from: wire.from, to: wire.to)).toList();
+    _syncComponentState();
+    _bump();
+    _notify();
+  }
+
+  bool addWire(WireEnd from, WireEnd to) {
+    if (from.key == to.key) return false;
+    final duplicate = _wires.any((wire) =>
+        (wire.from.key == from.key && wire.to.key == to.key) ||
+        (wire.from.key == to.key && wire.to.key == from.key));
+    if (duplicate) return false;
+    String id;
+    do {
+      _wireSeq += 1;
+      id = 'w$_wireSeq';
+    } while (_wires.any((wire) => wire.id == id));
+    _wires.add(Wire(id: id, from: from, to: to));
+    _bump();
+    _notify();
+    return true;
+  }
+
+  void removeWire(String id) {
+    final before = _wires.length;
+    _wires.removeWhere((wire) => wire.id == id);
+    if (_wires.length == before) return;
+    _bump();
+    _notify();
+  }
+
+  void clearWires() {
+    if (_wires.isEmpty) return;
+    _wires = [];
+    _bump();
+    _notify();
+  }
+
+  /// Montage de leçon : rétablit le câblage d'origine. Labo : retire tous les fils.
+  void resetWires() {
+    final origin = _presetWires;
+    _wires = origin != null
+        ? origin.map((wire) => Wire(id: wire.id, from: wire.from, to: wire.to)).toList()
+        : defaultWires(_components);
+    _bump();
+    _notify();
+  }
+
+  String? addComponent(String type) {
+    if (!isKnownComponentType(type)) return null;
+    var index = 1;
+    while (_components.any((component) => component.id == '$type$index')) {
+      index += 1;
+    }
+    final id = '$type$index';
+    final component = createComponent(type, id);
+    if (type == 'led') {
+      final variant = ledVariants[_components.where((c) => c.type == 'led').length % ledVariants.length];
+      component.color = variant.color;
+      component.label = variant.label;
+    }
+    _components.add(component);
+    _syncComponentState();
+    _bump();
+    _notify();
+    return id;
+  }
+
+  void removeComponent(String id) {
+    if (!_components.any((component) => component.id == id)) return;
+    _components = _components.where((component) => component.id != id).toList();
+    _wires = _wires.where((wire) {
+      if (wire.from.part == id) return false;
+      if (wire.to.part == id) return false;
+      return true;
+    }).toList();
+    _syncComponentState();
+    _bump();
+    _notify();
+  }
+
+  void clearLab() {
+    if (_components.isEmpty && _wires.isEmpty) return;
+    _components = [];
+    _wires = [];
+    _syncComponentState();
+    _bump();
+    _notify();
+  }
 
   // ---------------------------------------------------------------------------
   // Cycle de vie d'une exécution
@@ -98,7 +248,7 @@ class VirtualBoard extends ChangeNotifier {
       screen.cursorRow = 0;
       screen.backlight = false;
     }
-    notifyListeners();
+    _notify();
   }
 
   void stopRun([String? message]) {
@@ -106,7 +256,7 @@ class VirtualBoard extends ChangeNotifier {
     error = message;
     buzzerPlaying = false;
     buzzerEndTime = null;
-    notifyListeners();
+    _notify();
   }
 
   void advanceTime(int ms) {
@@ -116,7 +266,7 @@ class VirtualBoard extends ChangeNotifier {
       buzzerPlaying = false;
       buzzerEndTime = null;
     }
-    notifyListeners();
+    _notify();
   }
 
   // ---------------------------------------------------------------------------
@@ -126,25 +276,25 @@ class VirtualBoard extends ChangeNotifier {
   void setButton(String id, bool pressed) {
     if (!buttonStates.containsKey(id)) return;
     buttonStates[id] = pressed;
-    notifyListeners();
+    _notify();
   }
 
   void setPot(String id, double percent) {
     if (!potValues.containsKey(id)) return;
     potValues[id] = percent.clamp(0, 100).toDouble();
-    notifyListeners();
+    _notify();
   }
 
   void setLight(String id, double percent) {
     if (!lightValues.containsKey(id)) return;
     lightValues[id] = percent.clamp(0, 100).toDouble();
-    notifyListeners();
+    _notify();
   }
 
   void clearSerial() {
     serialLines.clear();
     serialLineOpen = false;
-    notifyListeners();
+    _notify();
   }
 
   // ---------------------------------------------------------------------------
@@ -155,61 +305,64 @@ class VirtualBoard extends ChangeNotifier {
     if (pin < 0) return;
     pinModes[pin] = mode;
     outputs.putIfAbsent(pin, () => 0);
-    notifyListeners();
+    _notify();
   }
 
   void digitalWrite(int pin, bool value) {
     if (pin < 0) return;
     outputs[pin] = value ? 255 : 0;
-    notifyListeners();
+    _notify();
   }
 
   void analogWrite(int pin, num value) {
     if (pin < 0) return;
     outputs[pin] = value.round().clamp(0, 255).toInt();
-    notifyListeners();
+    _notify();
   }
 
   int digitalRead(int pin) {
     if (pin < 0) return 0;
     final mode = pinModes[pin] ?? 0;
     final pullup = mode == 2; // INPUT_PULLUP
-    SimComponent? button;
-    for (final component in components) {
-      if (component.type == 'button' && normalizePin(component.pin) == pin) {
-        button = component;
-        break;
-      }
-    }
-    if (button != null) {
-      final pressed = buttonStates[button.id] ?? false;
-      if (pullup) return pressed ? 0 : 1;
-      // Mode INPUT classique : on suppose une résistance de rappel vers la masse.
-      return pressed ? 1 : 0;
+    final pinTerminal = boardPinTerminal(pin);
+    if (pinTerminal != null) {
+      final net = _net();
+      final sense = buttonSense(net, pinTerminal, _components, (id) => buttonStates[id] ?? false);
+      if (sense == 'low') return 0;
+      if (sense == 'high') return 1;
     }
     if (pullup) return 1;
-    final sensor = _findAnalogComponent(pin);
-    if (sensor != null) return analogRead(pin) >= 512 ? 1 : 0;
+    if (_hasWiredSensor(pin)) return analogRead(pin) >= 512 ? 1 : 0;
     return (outputs[pin] ?? 0) >= 128 ? 1 : 0;
   }
 
-  SimComponent? _findAnalogComponent(int pin) {
-    for (final component in components) {
-      if ((component.type == 'potentiometer' || component.type == 'light') && normalizePin(component.pin) == pin) {
-        return component;
-      }
-    }
-    return null;
+  bool _hasWiredSensor(int pin) {
+    final pinTerminal = boardPinTerminal(pin);
+    if (pinTerminal == null) return false;
+    final net = _net();
+    final pinEnd = WireEnd.board(pinTerminal);
+    return _components.any((c) =>
+        (c.type == 'potentiometer' || c.type == 'light') && net.same(WireEnd.part(c.id, 'sig'), pinEnd));
   }
 
   int analogRead(int pin) {
     if (pin < 0) return 0;
-    final sensor = _findAnalogComponent(pin);
-    if (sensor == null) return 0;
-    final percent = sensor.type == 'potentiometer'
-        ? (potValues[sensor.id] ?? 50)
-        : (lightValues[sensor.id] ?? 80);
-    return ((percent / 100) * 1023).round();
+    final pinTerminal = boardPinTerminal(pin);
+    if (pinTerminal == null) return 0;
+    final net = _net();
+    final pinEnd = WireEnd.board(pinTerminal);
+    for (final sensor in _components) {
+      if (sensor.type != 'potentiometer' && sensor.type != 'light') continue;
+      final sig = WireEnd.part(sensor.id, 'sig');
+      if (!net.same(sig, pinEnd)) continue;
+      if (net.same(sig, const WireEnd.board('GND'))) return 0;
+      if (net.same(sig, const WireEnd.board('5V'))) return 1023;
+      final percent = sensor.type == 'potentiometer' ? (potValues[sensor.id] ?? 50) : (lightValues[sensor.id] ?? 80);
+      return ((percent / 100) * 1023).round();
+    }
+    if (net.same(pinEnd, const WireEnd.board('GND'))) return 0;
+    if (net.same(pinEnd, const WireEnd.board('5V'))) return 1023;
+    return 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -252,56 +405,80 @@ class VirtualBoard extends ChangeNotifier {
   // Buzzer et servo
   // ---------------------------------------------------------------------------
 
+  SimComponent? _wiredBuzzer(int pin) {
+    final pinTerminal = boardPinTerminal(pin);
+    if (pinTerminal == null) return null;
+    final net = _net();
+    final pinEnd = WireEnd.board(pinTerminal);
+    const gnd = WireEnd.board('GND');
+    for (final c in _components) {
+      if (c.type == 'buzzer' && net.same(pinEnd, WireEnd.part(c.id, 'plus')) && net.same(WireEnd.part(c.id, 'minus'), gnd)) {
+        return c;
+      }
+    }
+    return null;
+  }
+
   void tone(int pin, double frequency, int duration) {
-    final buzzer = components.where((c) => c.type == 'buzzer' && normalizePin(c.pin) == pin).firstOrNull;
-    if (buzzer == null) return;
+    if (_wiredBuzzer(pin) == null) return;
     buzzerPlaying = true;
     buzzerFrequency = frequency < 0 ? 0 : frequency;
     buzzerPin = pin;
     buzzerEndTime = duration > 0 ? time + duration : null;
-    notifyListeners();
+    _notify();
   }
 
   void noTone(int pin) {
-    final buzzer = components.where((c) => c.type == 'buzzer' && normalizePin(c.pin) == pin).firstOrNull;
-    if (buzzer == null) return;
+    if (_wiredBuzzer(pin) == null) return;
     buzzerPlaying = false;
     buzzerEndTime = null;
-    notifyListeners();
+    _notify();
   }
 
   void servoAttach(int pin) {
-    servoAttachedPin = pin;
-    notifyListeners();
+    final pinTerminal = boardPinTerminal(pin);
+    final attached = pinTerminal != null &&
+        _components.any((c) => c.type == 'servo' && _net().same(WireEnd.part(c.id, 'sig'), WireEnd.board(pinTerminal)));
+    servoAttachedPin = attached ? pin : null;
+    _notify();
   }
 
   void servoDetach() {
     servoAttachedPin = null;
-    notifyListeners();
+    _notify();
   }
 
   void servoWrite(int angle) {
+    if (servoAttachedPin == null) return;
     servoAngle = angle.clamp(0, 180).toInt();
-    notifyListeners();
+    _notify();
   }
 
   // ---------------------------------------------------------------------------
   // Écran LCD
   // ---------------------------------------------------------------------------
 
+  LcdState? _requireLcd() {
+    final screen = lcd;
+    if (screen == null) return null;
+    final component = _components.where((c) => c.type == 'lcd').firstOrNull;
+    if (component == null || !lcdWired(_net(), component)) return null;
+    return screen;
+  }
+
   void lcdInit() {
     notifyListeners();
   }
 
   void lcdBacklight(bool on) {
-    final screen = lcd;
+    final screen = _requireLcd();
     if (screen == null) return;
     screen.backlight = on;
     notifyListeners();
   }
 
   void lcdClear() {
-    final screen = lcd;
+    final screen = _requireLcd();
     if (screen == null) return;
     screen.lines = List.generate(screen.rows, (_) => ' ' * screen.cols);
     screen.cursorCol = 0;
@@ -310,7 +487,7 @@ class VirtualBoard extends ChangeNotifier {
   }
 
   void lcdHome() {
-    final screen = lcd;
+    final screen = _requireLcd();
     if (screen == null) return;
     screen.cursorCol = 0;
     screen.cursorRow = 0;
@@ -318,7 +495,7 @@ class VirtualBoard extends ChangeNotifier {
   }
 
   void lcdSetCursor(int col, int row) {
-    final screen = lcd;
+    final screen = _requireLcd();
     if (screen == null) return;
     screen.cursorCol = col.round().clamp(0, screen.cols - 1).toInt();
     screen.cursorRow = row.round().clamp(0, screen.rows - 1).toInt();
@@ -326,7 +503,7 @@ class VirtualBoard extends ChangeNotifier {
   }
 
   void lcdPrint(String text) {
-    final screen = lcd;
+    final screen = _requireLcd();
     if (screen == null) return;
     for (final rune in text.runes) {
       final ch = String.fromCharCode(rune);
