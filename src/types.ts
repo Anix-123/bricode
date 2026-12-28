@@ -1,11 +1,39 @@
 export type ComponentType =
   | 'led'
+  | 'resistor'
   | 'button'
   | 'potentiometer'
   | 'light'
   | 'buzzer'
   | 'servo'
   | 'lcd';
+
+export type TerminalRole = 'signal' | 'power' | 'gnd' | 'neutral';
+
+export interface TerminalDef {
+  id: string;
+  label: string;
+  short: string;
+  role: TerminalRole;
+}
+
+export interface ComponentCatalogEntry {
+  type: ComponentType;
+  label: string;
+  hint: string;
+  terminals: TerminalDef[];
+  defaults: Partial<SimComponent>;
+}
+
+export type WireEnd =
+  | { kind: 'board'; pin: string }
+  | { kind: 'part'; part: string; terminal: string };
+
+export interface Wire {
+  id: string;
+  from: WireEnd;
+  to: WireEnd;
+}
 
 export interface SimComponent {
   id: string;
@@ -23,6 +51,8 @@ export interface Preset {
   label: string;
   description: string;
   components: SimComponent[];
+  /** Fils du montage. Absent : le câblage est déduit des broches (pin) de chaque composant. */
+  wires?: Wire[];
 }
 
 export type LessonBlock =
