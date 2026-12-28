@@ -1,5 +1,6 @@
-import type { Preset, SimComponent } from '../types';
-import { normalizePin } from './pins';
+import type { ComponentType, Preset, SimComponent, Wire, WireEnd } from '../types';
+import { boardEnd, boardPinTerminal, COMPONENT_CATALOG, createComponent, defaultWires, endKey, partEnd } from './components';
+import { analyzeWiring, buttonSense, diagnoseWiring, lcdWired, ledLevel } from './wiring';
 
 export interface PinSnapshot {
   mode: number;
@@ -22,22 +23,38 @@ export interface SimSnapshot {
   buttons: Record<string, boolean>;
   pots: Record<string, number>;
   lights: Record<string, number>;
+  ledLevels: Record<string, number>;
   serial: string[];
   lcd: LcdSnapshot | null;
   buzzer: { playing: boolean; frequency: number; pin: number | null };
   servo: { angle: number; attachedPin: number | null };
+  components: SimComponent[];
+  wires: Wire[];
+  diagnostics: string[];
+  revision: number;
   error: string | null;
 }
 
 const MAX_SERIAL_LINES = 350;
 const MAX_SERIAL_CHARS = 180;
 
+const LED_VARIANTS: Array<{ color: SimComponent['color']; label: string }> = [
+  { color: 'red', label: 'LED rouge' },
+  { color: 'yellow', label: 'LED jaune' },
+  { color: 'green', label: 'LED verte' },
+  { color: 'amber', label: 'LED orange' }
+];
+
 /**
- * Carte Arduino virtuelle : broches, composants du montage et état visible.
+ * Carte Arduino virtuelle : broches, composants du montage, fils et état visible.
  * Le moteur d'exécution écrit dans cette classe, l'interface React l'observe.
  */
 export class VirtualBoard {
-  private readonly components: SimComponent[];
+  private components: SimComponent[];
+  private wires: Wire[];
+  private readonly presetWires: Wire[] | null;
+  private wireSeq = 0;
+  private revision = 0;
   private readonly listeners = new Set<() => void>();
 
   private snapshot: SimSnapshot;
@@ -70,31 +87,49 @@ export class VirtualBoard {
   getSnapshot = (): SimSnapshot => this.snapshot;
 
   constructor(preset: Preset) {
-    this.components = preset.components;
+    this.components = preset.components.map((component) => ({ ...component }));
+    // Un montage de leçon n'a pas de fils explicites : on les déduit des broches.
+    this.presetWires = preset.wires ? preset.wires.map((wire) => ({ ...wire, from: { ...wire.from }, to: { ...wire.to } })) : null;
+    this.wires = this.presetWires ? this.presetWires.map((wire) => ({ ...wire, from: { ...wire.from }, to: { ...wire.to } })) : defaultWires(this.components);
+    this.syncComponentState();
+    this.snapshot = this.buildSnapshot();
+  }
+
+  private syncComponentState(): void {
     for (const c of this.components) {
-      if (c.type === 'button') this.buttonStates.set(c.id, false);
-      if (c.type === 'potentiometer') this.potValues.set(c.id, 50);
-      if (c.type === 'light') this.lightValues.set(c.id, 80);
+      if (c.type === 'button' && !this.buttonStates.has(c.id)) this.buttonStates.set(c.id, false);
+      if (c.type === 'potentiometer' && !this.potValues.has(c.id)) this.potValues.set(c.id, 50);
+      if (c.type === 'light' && !this.lightValues.has(c.id)) this.lightValues.set(c.id, 80);
       if (c.type === 'lcd') {
         const cols = c.cols ?? 16;
         const rows = c.rows ?? 2;
-        this.lcdState = {
-          cols,
-          rows,
-          lines: Array.from({ length: rows }, () => ' '.repeat(cols)),
-          cursorCol: 0,
-          cursorRow: 0,
-          backlight: false
-        };
+        if (!this.lcdState || this.lcdState.cols !== cols || this.lcdState.rows !== rows) {
+          this.lcdState = {
+            cols,
+            rows,
+            lines: Array.from({ length: rows }, () => ' '.repeat(cols)),
+            cursorCol: 0,
+            cursorRow: 0,
+            backlight: false
+          };
+        }
       }
     }
-    this.snapshot = this.buildSnapshot();
+    for (const id of [...this.buttonStates.keys()]) if (!this.components.some((c) => c.id === id)) this.buttonStates.delete(id);
+    for (const id of [...this.potValues.keys()]) if (!this.components.some((c) => c.id === id)) this.potValues.delete(id);
+    for (const id of [...this.lightValues.keys()]) if (!this.components.some((c) => c.id === id)) this.lightValues.delete(id);
+    if (this.lcdState && !this.components.some((c) => c.type === 'lcd')) this.lcdState = null;
   }
 
   private buildSnapshot(): SimSnapshot {
     const pins: Record<number, PinSnapshot> = {};
     for (const [pin, output] of this.outputs) {
       pins[pin] = { mode: this.pinModes.get(pin) ?? 0, output };
+    }
+    const net = analyzeWiring(this.components, this.wires);
+    const ledLevels: Record<string, number> = {};
+    for (const component of this.components) {
+      if (component.type === 'led') ledLevels[component.id] = ledLevel(net, component, this.outputs);
     }
     return {
       running: this.running,
@@ -103,12 +138,15 @@ export class VirtualBoard {
       buttons: Object.fromEntries(this.buttonStates),
       pots: Object.fromEntries(this.potValues),
       lights: Object.fromEntries(this.lightValues),
+      ledLevels,
       serial: [...this.serialLines],
-      lcd: this.lcdState
-        ? { ...this.lcdState, lines: [...this.lcdState.lines] }
-        : null,
+      lcd: this.lcdState ? { ...this.lcdState, lines: [...this.lcdState.lines] } : null,
       buzzer: { playing: this.buzzer.playing, frequency: this.buzzer.frequency, pin: this.buzzer.pin },
       servo: { angle: this.servo.angle, attachedPin: this.servo.attachedPin },
+      components: this.components.map((component) => ({ ...component })),
+      wires: this.wires.map((wire) => ({ ...wire, from: { ...wire.from }, to: { ...wire.to } })),
+      diagnostics: diagnoseWiring(this.components, this.wires),
+      revision: this.revision,
       error: this.error
     };
   }
@@ -116,6 +154,106 @@ export class VirtualBoard {
   private notify(): void {
     this.snapshot = this.buildSnapshot();
     for (const listener of this.listeners) listener();
+  }
+
+  private net() {
+    return analyzeWiring(this.components, this.wires);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Câblage et composants (atelier et labo)
+  // ---------------------------------------------------------------------------
+
+  private bump(): void {
+    this.revision += 1;
+  }
+
+  setWires(wires: Wire[]): void {
+    this.wires = wires.map((wire) => ({ ...wire, from: { ...wire.from }, to: { ...wire.to } }));
+    this.syncComponentState();
+    this.bump();
+    this.notify();
+  }
+
+  addWire(from: WireEnd, to: WireEnd): boolean {
+    if (endKey(from) === endKey(to)) return false;
+    const duplicate = this.wires.some(
+      (wire) =>
+        (endKey(wire.from) === endKey(from) && endKey(wire.to) === endKey(to)) ||
+        (endKey(wire.from) === endKey(to) && endKey(wire.to) === endKey(from))
+    );
+    if (duplicate) return false;
+    let id = '';
+    do {
+      id = `w${++this.wireSeq}`;
+    } while (this.wires.some((wire) => wire.id === id));
+    this.wires.push({ id, from: { ...from }, to: { ...to } });
+    this.bump();
+    this.notify();
+    return true;
+  }
+
+  removeWire(id: string): void {
+    const next = this.wires.filter((wire) => wire.id !== id);
+    if (next.length === this.wires.length) return;
+    this.wires = next;
+    this.bump();
+    this.notify();
+  }
+
+  clearWires(): void {
+    if (this.wires.length === 0) return;
+    this.wires = [];
+    this.bump();
+    this.notify();
+  }
+
+  /** Montage de leçon : rétablit le câblage d'origine. Labo : retire tous les fils. */
+  resetWires(): void {
+    this.wires = this.presetWires
+      ? this.presetWires.map((wire) => ({ ...wire, from: { ...wire.from }, to: { ...wire.to } }))
+      : defaultWires(this.components);
+    this.bump();
+    this.notify();
+  }
+
+  addComponent(type: ComponentType): string | null {
+    if (!COMPONENT_CATALOG.some((entry) => entry.type === type)) return null;
+    let index = 1;
+    while (this.components.some((component) => component.id === `${type}${index}`)) index += 1;
+    const id = `${type}${index}`;
+    const component = createComponent(type, id);
+    if (type === 'led') {
+      const variant = LED_VARIANTS[this.components.filter((c) => c.type === 'led').length % LED_VARIANTS.length];
+      component.color = variant.color;
+      component.label = variant.label;
+    }
+    this.components.push(component);
+    this.syncComponentState();
+    this.bump();
+    this.notify();
+    return id;
+  }
+
+  removeComponent(id: string): void {
+    if (!this.components.some((component) => component.id === id)) return;
+    this.components = this.components.filter((component) => component.id !== id);
+    this.wires = this.wires.filter(
+      (wire) =>
+        !(wire.from.kind === 'part' && wire.from.part === id) && !(wire.to.kind === 'part' && wire.to.part === id)
+    );
+    this.syncComponentState();
+    this.bump();
+    this.notify();
+  }
+
+  clearLab(): void {
+    if (this.components.length === 0 && this.wires.length === 0) return;
+    this.components = [];
+    this.wires = [];
+    this.syncComponentState();
+    this.bump();
+    this.notify();
   }
 
   // ---------------------------------------------------------------------------
@@ -219,34 +357,46 @@ export class VirtualBoard {
     if (pin < 0) return 0;
     const mode = this.pinModes.get(pin) ?? 0;
     const pullup = mode === 2; // INPUT_PULLUP
-    const button = this.components.find((c) => c.type === 'button' && normalizePin(c.pin) === pin);
-    if (button) {
-      const pressed = this.buttonStates.get(button.id) ?? false;
-      if (pullup) return pressed ? 0 : 1;
-      // Mode INPUT classique : on suppose une résistance de rappel vers la masse.
-      return pressed ? 1 : 0;
+    const pinTerminal = boardPinTerminal(pin);
+    if (pinTerminal && /^(A[0-5]|\d+|5V|GND|3V3)$/.test(pinTerminal)) {
+      const net = this.net();
+      const sense = buttonSense(net, pinTerminal, this.components, (id) => this.buttonStates.get(id) ?? false);
+      if (sense === 'low') return 0;
+      if (sense === 'high') return 1;
     }
     if (pullup) return 1;
-    const sensor = this.findAnalogComponent(pin);
-    if (sensor) return this.analogRead(pin) >= 512 ? 1 : 0;
+    if (this.hasWiredSensor(pin)) return this.analogRead(pin) >= 512 ? 1 : 0;
     return (this.outputs.get(pin) ?? 0) >= 128 ? 1 : 0;
   }
 
-  private findAnalogComponent(pin: number): SimComponent | undefined {
-    return this.components.find(
-      (c) => (c.type === 'potentiometer' || c.type === 'light') && normalizePin(c.pin) === pin
+  private hasWiredSensor(pin: number): boolean {
+    const pinTerminal = boardPinTerminal(pin);
+    if (!pinTerminal) return false;
+    const net = this.net();
+    const pinEnd = boardEnd(pinTerminal);
+    return this.components.some(
+      (c) => (c.type === 'potentiometer' || c.type === 'light') && net.same(partEnd(c.id, 'sig'), pinEnd)
     );
   }
 
   analogRead(pin: number): number {
     if (pin < 0) return 0;
-    const sensor = this.findAnalogComponent(pin);
-    if (!sensor) return 0;
-    const percent =
-      sensor.type === 'potentiometer'
-        ? (this.potValues.get(sensor.id) ?? 50)
-        : (this.lightValues.get(sensor.id) ?? 80);
-    return Math.round((percent / 100) * 1023);
+    const pinTerminal = boardPinTerminal(pin);
+    if (!pinTerminal) return 0;
+    const net = this.net();
+    const pinEnd = boardEnd(pinTerminal);
+    for (const sensor of this.components) {
+      if (sensor.type !== 'potentiometer' && sensor.type !== 'light') continue;
+      const sig = partEnd(sensor.id, 'sig');
+      if (!net.same(sig, pinEnd)) continue;
+      if (net.same(sig, boardEnd('GND'))) return 0;
+      if (net.same(sig, boardEnd('5V'))) return 1023;
+      const percent = sensor.type === 'potentiometer' ? (this.potValues.get(sensor.id) ?? 50) : (this.lightValues.get(sensor.id) ?? 80);
+      return Math.round((percent / 100) * 1023);
+    }
+    if (net.same(pinEnd, boardEnd('GND'))) return 0;
+    if (net.same(pinEnd, boardEnd('5V'))) return 1023;
+    return 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -288,8 +438,19 @@ export class VirtualBoard {
   // Buzzer et servo
   // ---------------------------------------------------------------------------
 
+  private wiredBuzzer(pin: number): SimComponent | undefined {
+    const pinTerminal = boardPinTerminal(pin);
+    if (!pinTerminal) return undefined;
+    const net = this.net();
+    const pinEnd = boardEnd(pinTerminal);
+    const gnd = boardEnd('GND');
+    return this.components.find(
+      (c) => c.type === 'buzzer' && net.same(pinEnd, partEnd(c.id, 'plus')) && net.same(partEnd(c.id, 'minus'), gnd)
+    );
+  }
+
   tone(pin: number, frequency: number, duration: number): void {
-    const buzzer = this.components.find((c) => c.type === 'buzzer' && normalizePin(c.pin) === pin);
+    const buzzer = this.wiredBuzzer(pin);
     if (!buzzer) return;
     this.buzzer = {
       playing: true,
@@ -301,7 +462,7 @@ export class VirtualBoard {
   }
 
   noTone(pin: number): void {
-    const buzzer = this.components.find((c) => c.type === 'buzzer' && normalizePin(c.pin) === pin);
+    const buzzer = this.wiredBuzzer(pin);
     if (!buzzer) return;
     this.buzzer.playing = false;
     this.buzzer.endTime = null;
@@ -309,7 +470,12 @@ export class VirtualBoard {
   }
 
   servoAttach(pin: number): void {
-    this.servo.attachedPin = pin;
+    const pinTerminal = boardPinTerminal(pin);
+    const net = this.net();
+    const attached = pinTerminal
+      ? this.components.some((c) => c.type === 'servo' && net.same(partEnd(c.id, 'sig'), boardEnd(pinTerminal)))
+      : false;
+    this.servo.attachedPin = attached ? pin : null;
     this.notify();
   }
 
@@ -319,6 +485,7 @@ export class VirtualBoard {
   }
 
   servoWrite(angle: number): void {
+    if (this.servo.attachedPin === null) return;
     this.servo.angle = Math.max(0, Math.min(180, angle));
     this.notify();
   }
@@ -328,6 +495,9 @@ export class VirtualBoard {
   // ---------------------------------------------------------------------------
 
   private requireLcd(): LcdSnapshot | null {
+    if (!this.lcdState) return null;
+    const component = this.components.find((c) => c.type === 'lcd');
+    if (!component || !lcdWired(this.net(), component)) return null;
     return this.lcdState;
   }
 
