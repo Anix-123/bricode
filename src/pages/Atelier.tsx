@@ -11,7 +11,7 @@ export function Atelier() {
       <PageHeader
         eyebrow="Atelier"
         title="Écris. Simule. Recommence."
-        description="Un éditeur et un simulateur dans le même écran. Choisis un montage, modifie le code, puis appuie sur Exécuter."
+        description="Un éditeur et un simulateur dans le même écran. Choisis un montage ou ouvre le Labo, relie les fils, modifie le code, puis appuie sur Exécuter."
       >
         <span className="offline-inline">
           <WifiOff size={15} aria-hidden="true" /> Fonctionne sans connexion
@@ -21,7 +21,7 @@ export function Atelier() {
       <div className="atelier-tip">
         <Code2 size={16} aria-hidden="true" />
         <span>
-          Le code est sauvegardé automatiquement dans ce navigateur. Utilise <strong>Départ</strong> ou <strong>Solution</strong> pour recharger le code de la leçon.
+          Le code, les montages et le labo sont sauvegardés automatiquement dans ce navigateur. En mode <strong>Labo</strong>, ajoute tes composants et relie leurs bornes à la carte en touchant deux bornes.
         </span>
       </div>
 
