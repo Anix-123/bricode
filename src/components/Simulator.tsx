@@ -849,7 +849,7 @@ export function Simulator({ board, snapshot, labMode = false }: SimulatorProps) 
         </svg>
       </div>
 
-      <SerialMonitor board={board} lines={snapshot.lines ?? snapshot.serial} />
+      <SerialMonitor board={board} lines={snapshot.serial} />
     </section>
   );
 }
