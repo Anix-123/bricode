@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { BOARD_PIN_POS } from '../engine/components';
 
 interface ArduinoBoardProps {
   /** Niveau de la LED intégrée : 0 à 255. */
@@ -6,7 +7,7 @@ interface ArduinoBoardProps {
   powered: boolean;
 }
 
-const TOP_PINS = ['13', '12', '11', '10', '9', '8', '7', '6', '5', '4'];
+const TOP_PINS = ['13', '12', '11', '10', '9', '8', '7', '6', '5', '4', '3', '2', '1', '0'];
 const BOTTOM_PINS = ['A0', 'A1', 'A2', 'A3', 'A4', 'A5', '5V', 'GND', '3V3', 'RST'];
 
 export function ArduinoBoard({ led13, powered }: ArduinoBoardProps) {
@@ -80,25 +81,25 @@ export function ArduinoBoard({ led13, powered }: ArduinoBoardProps) {
         {/* Barrettes de broches */}
         <rect x="98" y="31" width="204" height="16" rx="4" fill="#13201d" />
         <rect x="98" y="181" width="204" height="16" rx="4" fill="#13201d" />
-        {TOP_PINS.map((label, i) => {
-          const x = 110 + i * 20;
+        {TOP_PINS.map((label) => {
+          const pos = BOARD_PIN_POS[label];
           return (
             <g key={label}>
-              <text x={x} y="26.5" textAnchor="middle" fill="#e9fbf9" fontSize="6.4" fontWeight="700" fontFamily="JetBrains Mono Variable, JetBrains Mono, monospace" opacity="0.9">
+              <text x={pos.x} y={pos.y - 12.5} textAnchor="middle" fill="#e9fbf9" fontSize="5.8" fontWeight="700" fontFamily="JetBrains Mono Variable, JetBrains Mono, monospace" opacity="0.9">
                 {label}
               </text>
-              <circle cx={x} cy="39" r="3.4" fill="#e8c66a" stroke="#8f6f1f" strokeWidth="0.7" />
-              <circle cx={x} cy="39" r="1.3" fill="#6f5415" />
+              <circle cx={pos.x} cy={pos.y} r="3.2" fill="#e8c66a" stroke="#8f6f1f" strokeWidth="0.7" />
+              <circle cx={pos.x} cy={pos.y} r="1.2" fill="#6f5415" />
             </g>
           );
         })}
-        {BOTTOM_PINS.map((label, i) => {
-          const x = 110 + i * 20;
+        {BOTTOM_PINS.map((label) => {
+          const pos = BOARD_PIN_POS[label];
           return (
             <g key={label}>
-              <circle cx={x} cy="189" r="3.4" fill="#e8c66a" stroke="#8f6f1f" strokeWidth="0.7" />
-              <circle cx={x} cy="189" r="1.3" fill="#6f5415" />
-              <text x={x} y="210.5" textAnchor="middle" fill="#e9fbf9" fontSize="6.2" fontWeight="700" fontFamily="JetBrains Mono Variable, JetBrains Mono, monospace" opacity="0.9">
+              <circle cx={pos.x} cy={pos.y} r="3.4" fill="#e8c66a" stroke="#8f6f1f" strokeWidth="0.7" />
+              <circle cx={pos.x} cy={pos.y} r="1.3" fill="#6f5415" />
+              <text x={pos.x} y={pos.y + 21.5} textAnchor="middle" fill="#e9fbf9" fontSize="6.2" fontWeight="700" fontFamily="JetBrains Mono Variable, JetBrains Mono, monospace" opacity="0.9">
                 {label}
               </text>
             </g>
