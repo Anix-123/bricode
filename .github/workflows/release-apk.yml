@@ -1,0 +1,40 @@
+name: Publier l'APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-apk.yml'
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Telecharger l'APK
+        run: |
+          set -euo pipefail
+          PAGE=$(curl -fsSL --retry 5 --retry-delay 5 https://tmpfiles.org/wGAV8OljE1Pi/bricode.apk)
+          LINK=$(printf '%s' "$PAGE" | grep -oE 'https://tmpfiles\.org/dl/[0-9a-f.]+/wGAV8OljE1Pi/bricode\.apk' | head -n 1)
+          echo "Lien: $LINK"
+          test -n "$LINK"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/bricode.apk" "$LINK"
+          ls -l "$RUNNER_TEMP/bricode.apk"
+          sha256sum "$RUNNER_TEMP/bricode.apk"
+      - name: Creer la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh release create v1.0.0 "$RUNNER_TEMP/bricode.apk#bricode.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Bricode v1.0.0" \
+            --notes "APK Android de Bricode (com.bricode.bricode_mobile, version 1.0.0). Compatible arm64-v8a, armeabi-v7a et x86_64. Signe avec la cle de debogage Android : installation manuelle uniquement, pas pour le Play Store."
+      - name: Supprimer le workflow temporaire
+        run: |
+          set -e
+          git rm .github/workflows/release-apk.yml
+          git -c user.name="Bricode Bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Supprimer le workflow temporaire"
+          git push
