@@ -1,14 +1,53 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Moon, Sun, Terminal, Trash2 } from 'lucide-react';
-import type { Preset, SimComponent } from '../types';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode
+} from 'react';
+import {
+  AlertTriangle,
+  Cable,
+  CircleDot,
+  Cog,
+  Lightbulb,
+  Minus,
+  Monitor,
+  Moon,
+  SlidersHorizontal,
+  Sun,
+  Terminal,
+  Trash2,
+  Undo2,
+  Volume2,
+  X
+} from 'lucide-react';
+import type { ComponentType, SimComponent, Wire, WireEnd } from '../types';
+import {
+  BOARD_PIN_POS,
+  BOARD_TERMINAL_IDS,
+  boardEnd,
+  boardTerminalLabel,
+  COMPONENT_CATALOG,
+  endKey,
+  partEnd,
+  terminalsOf
+} from '../engine/components';
 import { normalizePin, pinLabel } from '../engine/pins';
 import type { VirtualBoard, SimSnapshot } from '../engine/virtual-board';
 import { ArduinoBoard } from './ArduinoBoard';
+import '../styles-wiring.css';
 
 interface SimulatorProps {
   board: VirtualBoard;
-  preset: Preset;
   snapshot: SimSnapshot;
+  labMode?: boolean;
 }
 
 const LED_COLORS: Record<string, string> = {
@@ -18,11 +57,114 @@ const LED_COLORS: Record<string, string> = {
   amber: '#ff9a2e'
 };
 
-function pinText(component: SimComponent): string {
-  return component.type === 'lcd' ? 'I2C · 0x27' : `Broche ${pinLabel(component.pin)}`;
+const PIN_COLORS = ['#2563eb', '#0e9f9a', '#7c3aed', '#db2777', '#b45309', '#16a34a', '#0891b2', '#9333ea', '#be123c', '#4d7c0f'];
+
+const PALETTE_ICONS: Record<ComponentType, typeof Lightbulb> = {
+  led: Lightbulb,
+  resistor: Minus,
+  button: CircleDot,
+  potentiometer: SlidersHorizontal,
+  light: Sun,
+  buzzer: Volume2,
+  servo: Cog,
+  lcd: Monitor
+};
+
+function boardWireColor(pin: string): string {
+  if (pin === 'GND') return '#2c3a35';
+  if (pin === '5V') return '#e04a3a';
+  if (pin === '3V3') return '#ef8a2b';
+  const n = normalizePin(pin);
+  if (n >= 14) return '#0f766e';
+  return PIN_COLORS[Math.abs(n) % PIN_COLORS.length];
+}
+
+function wireColor(wire: Wire): string {
+  return wire.from.kind === 'board' ? boardWireColor(wire.from.pin) : wire.to.kind === 'board' ? boardWireColor(wire.to.pin) : '#64748b';
+}
+
+function partPinText(component: SimComponent, wires: Wire[]): string {
+  if (component.type === 'lcd') {
+    const wired = wires.some((wire) => (wire.from.kind === 'part' && wire.from.part === component.id) || (wire.to.kind === 'part' && wire.to.part === component.id));
+    return wired ? 'I2C · A4 / A5' : 'Non relié';
+  }
+  if (component.type === 'resistor') return '220 Ω';
+  const main: Record<string, string> = {
+    led: 'anode',
+    button: 'a',
+    potentiometer: 'sig',
+    light: 'sig',
+    buzzer: 'plus',
+    servo: 'sig'
+  };
+  const terminal = main[component.type];
+  if (!terminal) return '';
+  const wire = wires.find(
+    (item) =>
+      (item.from.kind === 'part' && item.from.part === component.id && item.from.terminal === terminal) ||
+      (item.to.kind === 'part' && item.to.part === component.id && item.to.terminal === terminal)
+  );
+  if (!wire) return 'Non relié';
+  const other = wire.from.kind === 'part' && wire.from.part === component.id ? wire.to : wire.from;
+  if (other.kind === 'board') {
+    return other.pin === '5V' || other.pin === 'GND' || other.pin === '3V3' ? other.pin : `Broche ${pinLabel(other.pin)}`;
+  }
+  return other.part.startsWith('resistor') ? 'via résistance' : 'vers composant';
+}
+
+function wirePath(a: { x: number; y: number }, b: { x: number; y: number }): string {
+  const dy = Math.max(24, Math.min(90, Math.abs(b.y - a.y) * 0.45));
+  const dir = b.y >= a.y ? 1 : -1;
+  return `M ${a.x} ${a.y} C ${a.x} ${a.y + dir * dy}, ${b.x} ${b.y - dir * dy}, ${b.x} ${b.y}`;
+}
+
+// ---------------------------------------------------------------------------
+// Contexte de câblage : évite de passer les fils à chaque composant.
+// ---------------------------------------------------------------------------
+
+interface WiringUi {
+  wires: Wire[];
+  pendingKey: string | null;
+  onTerminal: (end: WireEnd) => void;
+}
+
+const WiringContext = createContext<WiringUi>({ wires: [], pendingKey: null, onTerminal: () => {} });
+
+function Terminals({ component }: { component: SimComponent }) {
+  const { wires, pendingKey, onTerminal } = useContext(WiringContext);
+  const terminals = terminalsOf(component.type);
+  return (
+    <div className="term-row">
+      {terminals.map((terminal) => {
+        const end = partEnd(component.id, terminal.id);
+        const key = endKey(end);
+        const wire = wires.find((item) => endKey(item.from) === key || endKey(item.to) === key);
+        const isPending = pendingKey === key;
+        const classes = ['term', 'term-part', `role-${terminal.role}`, wire ? 'is-wired' : '', isPending ? 'is-pending' : '']
+          .filter(Boolean)
+          .join(' ');
+        return (
+          <button
+            type="button"
+            key={terminal.id}
+            className={classes}
+            data-terminal={key}
+            aria-label={`${component.label} : ${terminal.label}${wire ? ' (reliée)' : ' (libre)'}`}
+            aria-pressed={isPending}
+            title={`${terminal.label}${wire ? ' · reliée' : ' · libre'}`}
+            onClick={() => onTerminal(end)}
+          >
+            <span className="term-dot" style={wire ? { background: wireColor(wire) } : undefined} aria-hidden="true" />
+            {terminal.short}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 function LedPart({ component, level }: { component: SimComponent; level: number }) {
+  const { wires } = useContext(WiringContext);
   const brightness = Math.max(0, Math.min(1, level / 255));
   const color = LED_COLORS[component.color ?? 'red'];
   const style = { '--led-color': color, '--level': brightness } as CSSProperties;
@@ -40,11 +182,34 @@ function LedPart({ component, level }: { component: SimComponent; level: number 
       </div>
       <div className="part-info">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
       <span className="part-readout part-readout-small">
         {Math.round(brightness * 100)} <small>%</small>
       </span>
+    </div>
+  );
+}
+
+function ResistorPart({ component }: { component: SimComponent }) {
+  return (
+    <div className="part part-resistor">
+      <div className="resistor-visual" aria-hidden="true">
+        <span className="resistor-lead" />
+        <span className="resistor-body">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="resistor-lead" />
+      </div>
+      <div className="part-info">
+        <strong>{component.label}</strong>
+        <span className="pin-tag">220 Ω</span>
+      </div>
+      <Terminals component={component} />
+      <span className="part-state">Laisse passer le courant</span>
     </div>
   );
 }
@@ -58,6 +223,7 @@ function ButtonPart({
   pressed: boolean;
   board: VirtualBoard;
 }) {
+  const { wires } = useContext(WiringContext);
   const onDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -86,7 +252,7 @@ function ButtonPart({
       <button
         type="button"
         className={`push-btn${pressed ? ' is-pressed' : ''}`}
-        aria-label={`Bouton poussoir sur la broche ${pinLabel(component.pin)}. Appuie et maintiens pour fermer le circuit.`}
+        aria-label={`Bouton poussoir ${component.label}. Appuie et maintiens pour fermer le circuit.`}
         aria-pressed={pressed}
         onPointerDown={onDown}
         onPointerUp={onUp}
@@ -102,8 +268,9 @@ function ButtonPart({
       </button>
       <div className="part-info">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
       <span className={`part-state${pressed ? ' is-on' : ''}`}>{pressed ? 'Appuyé' : 'Appuie et maintiens'}</span>
     </div>
   );
@@ -118,6 +285,7 @@ function PotentiometerPart({
   value: number;
   board: VirtualBoard;
 }) {
+  const { wires } = useContext(WiringContext);
   const raw = Math.round((value / 100) * 1023);
   const style = { '--angle': `${-135 + value * 2.7}deg` } as CSSProperties;
   return (
@@ -129,8 +297,9 @@ function PotentiometerPart({
       </div>
       <div className="part-info">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
       <input
         type="range"
         min={0}
@@ -138,7 +307,7 @@ function PotentiometerPart({
         step={1}
         value={Math.round(value)}
         className="sim-range"
-        aria-label={`Potentiomètre sur ${pinLabel(component.pin)}`}
+        aria-label={`Potentiomètre ${component.label}`}
         onChange={(event) => board.setPot(component.id, Number(event.target.value))}
       />
       <span className="part-readout">
@@ -157,6 +326,7 @@ function LightPart({
   value: number;
   board: VirtualBoard;
 }) {
+  const { wires } = useContext(WiringContext);
   const raw = Math.round((value / 100) * 1023);
   const style = { '--lux': value / 100 } as CSSProperties;
   return (
@@ -166,8 +336,9 @@ function LightPart({
       </div>
       <div className="part-info">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
       <div className="range-label">
         <Moon size={12} aria-hidden="true" />
         <span>Lumière ambiante</span>
@@ -191,6 +362,7 @@ function LightPart({
 }
 
 function BuzzerPart({ component, snapshot }: { component: SimComponent; snapshot: SimSnapshot }) {
+  const { wires } = useContext(WiringContext);
   const playing = snapshot.buzzer.playing;
   return (
     <div className={`part part-buzzer${playing ? ' is-playing' : ''}`}>
@@ -204,8 +376,9 @@ function BuzzerPart({ component, snapshot }: { component: SimComponent; snapshot
       </div>
       <div className="part-info">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
       <span className="part-readout">
         {playing ? (
           <>
@@ -220,6 +393,7 @@ function BuzzerPart({ component, snapshot }: { component: SimComponent; snapshot
 }
 
 function ServoPart({ component, snapshot }: { component: SimComponent; snapshot: SimSnapshot }) {
+  const { wires } = useContext(WiringContext);
   const { angle, attachedPin } = snapshot.servo;
   const attached = attachedPin !== null;
   return (
@@ -248,8 +422,9 @@ function ServoPart({ component, snapshot }: { component: SimComponent; snapshot:
       </svg>
       <div className="part-info">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{attached ? `Broche ${pinLabel(attachedPin)}` : pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
       <span className="part-readout">
         {attached ? (
           <>
@@ -264,9 +439,10 @@ function ServoPart({ component, snapshot }: { component: SimComponent; snapshot:
 }
 
 function LcdPart({ component, snapshot }: { component: SimComponent; snapshot: SimSnapshot }) {
+  const { wires } = useContext(WiringContext);
   const lcd = snapshot.lcd;
   if (!lcd) return null;
-  const label = `Écran LCD : ${lcd.lines.map((line) => line.trim()).join(', ')}`;
+  const label = `Écran LCD ${component.label} : ${lcd.lines.map((line) => line.trim()).join(', ')}`;
   return (
     <div className="part part-lcd">
       <div className={`lcd-screen${lcd.backlight ? ' is-lit' : ''}`} role="img" aria-label={label}>
@@ -281,8 +457,9 @@ function LcdPart({ component, snapshot }: { component: SimComponent; snapshot: S
       </div>
       <div className="lcd-caption">
         <strong>{component.label}</strong>
-        <span className="pin-tag">{pinText(component)}</span>
+        <span className="pin-tag">{partPinText(component, wires)}</span>
       </div>
+      <Terminals component={component} />
     </div>
   );
 }
@@ -339,18 +516,100 @@ function SerialMonitor({ board, lines }: { board: VirtualBoard; lines: string[] 
   );
 }
 
-export function Simulator({ board, preset, snapshot }: SimulatorProps) {
+interface Point {
+  x: number;
+  y: number;
+}
+
+export function Simulator({ board, snapshot, labMode = false }: SimulatorProps) {
   const running = snapshot.running;
   const led13 = running ? (snapshot.pins[13]?.output ?? 0) : 0;
   const status = snapshot.error ? 'error' : running ? 'running' : 'idle';
   const statusLabel = snapshot.error ? 'Erreur' : running ? 'En cours' : 'À l’arrêt';
+  const components = snapshot.components;
+  const wires = snapshot.wires;
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [pending, setPending] = useState<WireEnd | null>(null);
+  const [positions, setPositions] = useState<Record<string, Point>>({});
+  const positionsRef = useRef('');
+
+  const pendingKey = pending ? endKey(pending) : null;
+
+  const measure = useCallback(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const stageRect = stage.getBoundingClientRect();
+    const next: Record<string, Point> = {};
+    stage.querySelectorAll<HTMLElement>('[data-terminal]').forEach((element) => {
+      const key = element.dataset.terminal;
+      if (!key) return;
+      const rect = element.getBoundingClientRect();
+      next[key] = {
+        x: rect.left - stageRect.left + rect.width / 2,
+        y: rect.top - stageRect.top + rect.height / 2
+      };
+    });
+    const signature = JSON.stringify(next);
+    if (signature !== positionsRef.current) {
+      positionsRef.current = signature;
+      setPositions(next);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+    const frame = requestAnimationFrame(measure);
+    const timer = window.setTimeout(measure, 160);
+    const stage = stageRef.current;
+    const observer = stage ? new ResizeObserver(() => measure()) : null;
+    if (stage && observer) observer.observe(stage);
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure, snapshot.revision, pendingKey, labMode]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setPending(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pending]);
+
+  const onTerminal = useCallback(
+    (end: WireEnd) => {
+      setPending((current) => {
+        if (!current) return end;
+        if (endKey(current) === endKey(end)) return null;
+        board.addWire(current, end);
+        return null;
+      });
+    },
+    [board]
+  );
+
+  const pendingLabel = (() => {
+    if (!pending) return '';
+    if (pending.kind === 'board') return boardTerminalLabel(pending.pin);
+    const component = components.find((item) => item.id === pending.part);
+    const terminal = component ? terminalsOf(component.type).find((item) => item.id === pending.terminal) : undefined;
+    return component ? `${component.label} · ${terminal?.label ?? pending.terminal}` : pending.terminal;
+  })();
+
+  const wiringUi: WiringUi = { wires, pendingKey, onTerminal };
 
   return (
     <section className="sim-panel" aria-label="Simulateur de montage">
       <header className="sim-head">
         <div>
           <p className="panel-kicker">Simulateur</p>
-          <h2>Montage en direct</h2>
+          <h2>{labMode ? 'Labo · ton montage' : 'Montage en direct'}</h2>
         </div>
         <span className={`sim-status status-${status}`} role="status">
           <i aria-hidden="true" />
@@ -358,73 +617,239 @@ export function Simulator({ board, preset, snapshot }: SimulatorProps) {
         </span>
       </header>
 
-      <div className="sim-stage">
-        <div className="sim-board-zone">
-          <ArduinoBoard led13={led13} powered={running} />
-        </div>
-
-        {preset.components.length === 0 ? (
-          <div className="sim-empty">
-            <span className={`sim-empty-led${led13 > 0 ? ' is-on' : ''}`} aria-hidden="true" />
-            <div>
-              <strong>La carte est seule…</strong>
-              <p>
-                Ce montage utilise la LED intégrée « L », près de la broche 13.{' '}
-                {running ? 'Regarde-la clignoter ou changer d’intensité.' : 'Lance le programme pour voir ce qu’elle fait.'}
-              </p>
+      <div className="sim-stage" ref={stageRef}>
+        {labMode && (
+          <div className="lab-palette">
+            <div className="lab-palette-head">
+              <span>
+                <Cable size={15} aria-hidden="true" /> Ajouter un composant
+              </span>
+              <button
+                type="button"
+                className="lab-clear"
+                onClick={() => board.clearLab()}
+                disabled={components.length === 0 && wires.length === 0}
+              >
+                <Trash2 size={12} aria-hidden="true" /> Vider
+              </button>
+            </div>
+            <div className="lab-palette-grid">
+              {COMPONENT_CATALOG.map((entry) => {
+                const Icon = PALETTE_ICONS[entry.type];
+                return (
+                  <button
+                    type="button"
+                    key={entry.type}
+                    className="lab-add"
+                    title={entry.hint}
+                    onClick={() => board.addComponent(entry.type)}
+                  >
+                    <Icon size={15} aria-hidden="true" />
+                    {entry.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        ) : (
-          <div className="sim-parts">
-            {preset.components.map((component) => {
-              switch (component.type) {
-                case 'led': {
-                  const pin = normalizePin(component.pin);
-                  const level = running ? (snapshot.pins[pin]?.output ?? 0) : 0;
-                  return <LedPart key={component.id} component={component} level={level} />;
-                }
-                case 'button':
-                  return (
-                    <ButtonPart
-                      key={component.id}
-                      component={component}
-                      pressed={snapshot.buttons[component.id] ?? false}
-                      board={board}
-                    />
-                  );
-                case 'potentiometer':
-                  return (
-                    <PotentiometerPart
-                      key={component.id}
-                      component={component}
-                      value={snapshot.pots[component.id] ?? 50}
-                      board={board}
-                    />
-                  );
-                case 'light':
-                  return (
-                    <LightPart
-                      key={component.id}
-                      component={component}
-                      value={snapshot.lights[component.id] ?? 80}
-                      board={board}
-                    />
-                  );
-                case 'buzzer':
-                  return <BuzzerPart key={component.id} component={component} snapshot={snapshot} />;
-                case 'servo':
-                  return <ServoPart key={component.id} component={component} snapshot={snapshot} />;
-                case 'lcd':
-                  return <LcdPart key={component.id} component={component} snapshot={snapshot} />;
-                default:
-                  return null;
-              }
+        )}
+
+        <div className="sim-board-zone">
+          <div className="board-wrap">
+            <ArduinoBoard led13={led13} powered={running} />
+            {BOARD_TERMINAL_IDS.map((pin) => {
+              const pos = BOARD_PIN_POS[pin];
+              const end = boardEnd(pin);
+              const key = endKey(end);
+              const wire = wires.find((item) => endKey(item.from) === key || endKey(item.to) === key);
+              const isPending = pendingKey === key;
+              const role = pin === 'GND' ? 'gnd' : pin === '5V' || pin === '3V3' ? 'power' : 'signal';
+              const classes = ['term', 'term-board', `role-${role}`, wire ? 'is-wired' : '', isPending ? 'is-pending' : '']
+                .filter(Boolean)
+                .join(' ');
+              return (
+                <button
+                  type="button"
+                  key={pin}
+                  className={classes}
+                  data-terminal={key}
+                  style={{ left: `${(pos.x / 360) * 100}%`, top: `${(pos.y / 224) * 100}%` }}
+                  aria-label={`${boardTerminalLabel(pin)}${wire ? ' (reliée)' : ' (libre)'}`}
+                  aria-pressed={isPending}
+                  title={`${boardTerminalLabel(pin)}${wire ? ' · reliée' : ' · libre'}`}
+                  onClick={() => onTerminal(end)}
+                >
+                  <span className="term-dot" style={wire ? { background: wireColor(wire) } : undefined} aria-hidden="true" />
+                </button>
+              );
             })}
           </div>
+        </div>
+
+        {snapshot.diagnostics.length > 0 && (
+          <div className="wiring-diag" role="note">
+            <AlertTriangle size={16} aria-hidden="true" />
+            <div>
+              <strong>Branchement à compléter</strong>
+              <ul>
+                {snapshot.diagnostics.slice(0, 5).map((message, index) => (
+                  <li key={index}>{message}</li>
+                ))}
+              </ul>
+              {snapshot.diagnostics.length > 5 && <span className="wiring-diag-more">+ {snapshot.diagnostics.length - 5} autre(s)</span>}
+            </div>
+          </div>
         )}
+
+        {components.length === 0 ? (
+          labMode ? (
+            <div className="sim-empty">
+              <span className="sim-empty-led" aria-hidden="true" />
+              <div>
+                <strong>Ton labo est vide.</strong>
+                <p>Ajoute un composant ci-dessus, relie ses bornes à la carte avec des fils, puis écris ton programme.</p>
+              </div>
+            </div>
+          ) : (
+            <div className="sim-empty">
+              <span className={`sim-empty-led${led13 > 0 ? ' is-on' : ''}`} aria-hidden="true" />
+              <div>
+                <strong>La carte est seule…</strong>
+                <p>
+                  Ce montage utilise la LED intégrée « L », près de la broche 13.{' '}
+                  {running ? 'Regarde-la clignoter ou changer d’intensité.' : 'Lance le programme pour voir ce qu’elle fait.'}
+                </p>
+              </div>
+            </div>
+          )
+        ) : (
+          <WiringContext.Provider value={wiringUi}>
+            <div className="sim-parts">
+              {components.map((component) => {
+                let content: ReactNode = null;
+                switch (component.type) {
+                  case 'led':
+                    content = <LedPart key={component.id} component={component} level={snapshot.ledLevels[component.id] ?? 0} />;
+                    break;
+                  case 'resistor':
+                    content = <ResistorPart key={component.id} component={component} />;
+                    break;
+                  case 'button':
+                    content = (
+                      <ButtonPart
+                        key={component.id}
+                        component={component}
+                        pressed={snapshot.buttons[component.id] ?? false}
+                        board={board}
+                      />
+                    );
+                    break;
+                  case 'potentiometer':
+                    content = (
+                      <PotentiometerPart
+                        key={component.id}
+                        component={component}
+                        value={snapshot.pots[component.id] ?? 50}
+                        board={board}
+                      />
+                    );
+                    break;
+                  case 'light':
+                    content = (
+                      <LightPart
+                        key={component.id}
+                        component={component}
+                        value={snapshot.lights[component.id] ?? 80}
+                        board={board}
+                      />
+                    );
+                    break;
+                  case 'buzzer':
+                    content = <BuzzerPart key={component.id} component={component} snapshot={snapshot} />;
+                    break;
+                  case 'servo':
+                    content = <ServoPart key={component.id} component={component} snapshot={snapshot} />;
+                    break;
+                  case 'lcd':
+                    content = <LcdPart key={component.id} component={component} snapshot={snapshot} />;
+                    break;
+                  default:
+                    content = null;
+                }
+                if (!content) return null;
+                if (!labMode) return content;
+                return (
+                  <div className="part-slot" key={component.id}>
+                    {content}
+                    <button
+                      type="button"
+                      className="part-remove"
+                      aria-label={`Retirer ${component.label}`}
+                      title={`Retirer ${component.label}`}
+                      onClick={() => board.removeComponent(component.id)}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </WiringContext.Provider>
+        )}
+
+        <div className="wiring-bar">
+          <p className="wiring-hint" aria-live="polite">
+            {pending ? (
+              <>
+                <strong>{pendingLabel}</strong> sélectionnée. Touche une autre borne pour relier le fil.
+              </>
+            ) : (
+              'Touche une borne puis une autre pour ajouter un fil. Touche un fil pour l’enlever.'
+            )}
+          </p>
+          <div className="wiring-actions">
+            <span className="wiring-count">
+              {wires.length} fil{wires.length > 1 ? 's' : ''}
+            </span>
+            {labMode ? (
+              <button type="button" className="wiring-btn" onClick={() => board.clearWires()} disabled={wires.length === 0}>
+                <Trash2 size={12} aria-hidden="true" /> Effacer les fils
+              </button>
+            ) : (
+              <button type="button" className="wiring-btn" onClick={() => board.resetWires()} title="Rétablir le câblage d’origine du montage">
+                <Undo2 size={12} aria-hidden="true" /> Câblage d’origine
+              </button>
+            )}
+          </div>
+        </div>
+
+        <svg className="wires-layer" aria-hidden="true">
+          {wires.map((wire) => {
+            const a = positions[endKey(wire.from)];
+            const b = positions[endKey(wire.to)];
+            if (!a || !b) return null;
+            const d = wirePath(a, b);
+            const color = wireColor(wire);
+            return (
+              <g key={wire.id} className="wire-group">
+                <path d={d} className="wire-shadow" />
+                <path d={d} className="wire-line" style={{ stroke: color }} />
+                <path
+                  d={d}
+                  className="wire-hit"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    board.removeWire(wire.id);
+                  }}
+                >
+                  <title>Retirer ce fil</title>
+                </path>
+              </g>
+            );
+          })}
+        </svg>
       </div>
 
-      <SerialMonitor board={board} lines={snapshot.serial} />
+      <SerialMonitor board={board} lines={snapshot.lines ?? snapshot.serial} />
     </section>
   );
 }
