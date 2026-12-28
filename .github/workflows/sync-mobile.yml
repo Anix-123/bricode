@@ -1,0 +1,39 @@
+name: Synchroniser les sources mobiles
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sync-mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Telecharger l'archive
+        run: |
+          set -euo pipefail
+          PAGE=$(curl -fsSL --retry 5 --retry-delay 5 https://tmpfiles.org/wNA88AvMGpNC/mobile-v1.0.1.tar.gz)
+          LINK=$(printf '%s' "$PAGE" | grep -oE 'https://tmpfiles\.org/dl/[0-9a-zA-Z.]+/wNA88AvMGpNC/mobile-v1\.0\.1\.tar\.gz' | head -n 1)
+          echo "Lien: $LINK"
+          test -n "$LINK"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/mobile.tar.gz" "$LINK"
+          echo 'd726a645b2f670676d0b8fb6d058f922a06d8c84ef22dc11a10b6bfa6fee1566  '"$RUNNER_TEMP/mobile.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/mobile.tar.gz"
+          git status --short
+      - name: Committer les sources
+        run: |
+          set -e
+          git config user.name "Bricode Bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mobile/lib mobile/test mobile/pubspec.yaml
+          git commit -m "Application Android : cablage interactif et mode Labo (v1.0.1)"
+          git push
+      - name: Supprimer le workflow temporaire
+        run: |
+          set -e
+          git rm .github/workflows/sync-mobile.yml
+          git commit -m "Supprimer le workflow temporaire"
+          git push
