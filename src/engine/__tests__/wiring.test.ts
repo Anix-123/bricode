@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import rawCurriculum from '../../data/curriculum.json';
 import type { Curriculum, Preset, SimComponent } from '../../types';
-import { boardEnd, defaultWires, partEnd } from '../components';
+import { boardEnd, defaultWires, parseEndKey, partEnd } from '../components';
 import { diagnoseWiring } from '../wiring';
 import { VirtualBoard } from '../virtual-board';
 
@@ -197,5 +197,27 @@ describe('câblage interactif', () => {
     expect(board.getSnapshot().wires).toHaveLength(0);
     board.resetWires();
     expect(board.getSnapshot().wires).toHaveLength(initial);
+  });
+
+  it('place et déplace un composant du labo sur le canevas sans perdre ses fils', () => {
+    const board = labBoard([], []);
+    const id = board.addComponent('led', { x: 24, y: 250 })!;
+    expect(board.getSnapshot().components[0]).toMatchObject({ x: 24, y: 250 });
+    board.addWire(boardEnd('8'), partEnd(id, 'anode'));
+    const before = board.getSnapshot().revision;
+    board.moveComponent(id, 40.4, -5);
+    expect(board.getSnapshot().components[0]).toMatchObject({ x: 40, y: 0 });
+    expect(board.getSnapshot().wires).toHaveLength(1);
+    expect(board.getSnapshot().revision).toBeGreaterThan(before);
+    board.moveComponent('inconnu', 10, 10);
+    expect(board.getSnapshot().components).toHaveLength(1);
+  });
+
+  it('retrouve une borne depuis la clé d’un terminal', () => {
+    expect(parseEndKey('board:8')).toEqual(boardEnd('8'));
+    expect(parseEndKey('part:led1:anode')).toEqual(partEnd('led1', 'anode'));
+    expect(parseEndKey('board:RST')).toBeNull();
+    expect(parseEndKey('part:led1')).toBeNull();
+    expect(parseEndKey('autre')).toBeNull();
   });
 });

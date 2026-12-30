@@ -117,4 +117,63 @@ void main() {
     expect(saved, contains('"led1"'));
     expect(saved, contains('"anode"'));
   });
+
+  testWidgets('le Labo relie deux bornes en glissant d’une borne à l’autre', (tester) async {
+    await bootApp(tester);
+    await tester.tap(find.text('Atelier'));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.tap(find.text('Labo'));
+    await tester.pump(const Duration(milliseconds: 160));
+
+    await tester.ensureVisible(find.text('LED'));
+    await tester.tap(find.text('LED'));
+    await tester.pump(const Duration(milliseconds: 160));
+
+    await tester.ensureVisible(find.text('−'));
+    await tester.pump(const Duration(milliseconds: 160));
+    final plus = tester.getCenter(find.text('+'));
+    final minus = tester.getCenter(find.text('−'));
+
+    // Glisser depuis la borne + jusqu'à la borne − : le fil se pose à la fin du geste.
+    final gesture = await tester.startGesture(plus);
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.moveTo(Offset.lerp(plus, minus, 0.5)!);
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.moveTo(minus);
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 160));
+
+    expect(find.text('1 fil'), findsOneWidget);
+  });
+
+  testWidgets('le Labo tire un fil depuis une broche de la carte jusqu’à une borne', (tester) async {
+    await bootApp(tester);
+    await tester.tap(find.text('Atelier'));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.tap(find.text('Labo'));
+    await tester.pump(const Duration(milliseconds: 160));
+
+    await tester.ensureVisible(find.text('LED'));
+    await tester.tap(find.text('LED'));
+    await tester.pump(const Duration(milliseconds: 160));
+
+    await tester.ensureVisible(find.byType(ArduinoBoard));
+    await tester.pump(const Duration(milliseconds: 160));
+    final rect = tester.getRect(find.byType(ArduinoBoard));
+    final scale = rect.width / 360;
+    final pin8 = rect.topLeft + Offset(boardPinPos['8']!.dx * scale, boardPinPos['8']!.dy * scale);
+    final plus = tester.getCenter(find.text('+'));
+
+    final gesture = await tester.startGesture(pin8);
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.moveTo(Offset.lerp(pin8, plus, 0.5)!);
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.moveTo(plus);
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 160));
+
+    expect(find.text('1 fil'), findsOneWidget);
+  });
 }

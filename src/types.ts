@@ -44,6 +44,9 @@ export interface SimComponent {
   mode?: 'pullup' | 'pulldown';
   cols?: number;
   rows?: number;
+  /** Position libre sur le canevas du labo (pixels, coin haut gauche). Absent : disposition en grille. */
+  x?: number;
+  y?: number;
 }
 
 export interface Preset {

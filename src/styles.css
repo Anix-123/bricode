@@ -2958,44 +2958,6 @@ svg {
   background: radial-gradient(circle at 50% 0%, #fffaf0 0%, #faf4e9 70%);
 }
 
-.sim-board-zone {
-  position: relative;
-  display: grid;
-  place-items: center;
-  padding: 10px 12px 8px;
-  border: 1px solid #e8dece;
-  border-radius: 16px;
-  background-color: #f4eddf;
-  background-image: radial-gradient(rgba(24, 35, 31, 0.14) 1.1px, transparent 1.1px);
-  background-size: 16px 16px;
-  overflow: hidden;
-}
-
-.sim-board-zone::before,
-.sim-board-zone::after {
-  content: '';
-  position: absolute;
-  width: 34px;
-  height: 34px;
-  pointer-events: none;
-}
-
-.sim-board-zone::before {
-  top: 10px;
-  left: 10px;
-  border-top: 2px solid rgba(24, 35, 31, 0.16);
-  border-left: 2px solid rgba(24, 35, 31, 0.16);
-  border-top-left-radius: 9px;
-}
-
-.sim-board-zone::after {
-  right: 10px;
-  bottom: 10px;
-  border-right: 2px solid rgba(24, 35, 31, 0.16);
-  border-bottom: 2px solid rgba(24, 35, 31, 0.16);
-  border-bottom-right-radius: 9px;
-}
-
 .uno-svg {
   position: relative;
   z-index: 1;

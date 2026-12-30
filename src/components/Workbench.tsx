@@ -61,12 +61,15 @@ function sanitizeLab(input: unknown): LabContent {
       if (typeof c.id !== 'string' || typeof c.type !== 'string' || !types.has(c.type)) continue;
       if (components.some((item) => item.id === c.id)) continue;
       const base = createComponent(c.type as ComponentType, c.id);
+      const coord = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
       components.push({
         ...base,
         label: typeof c.label === 'string' ? c.label : base.label,
         color: c.color === 'red' || c.color === 'yellow' || c.color === 'green' || c.color === 'amber' ? c.color : base.color,
         cols: typeof c.cols === 'number' ? c.cols : base.cols,
-        rows: typeof c.rows === 'number' ? c.rows : base.rows
+        rows: typeof c.rows === 'number' ? c.rows : base.rows,
+        x: coord(c.x),
+        y: coord(c.y)
       });
     }
   }
@@ -423,7 +426,7 @@ export function Workbench({ request, onRequestConsumed }: WorkbenchProps) {
   const lineCount = activeCode.split('\n').length;
   const toolbarDescription =
     mode === 'lab'
-      ? 'Labo : ajoute des composants, relie les fils à la main, puis teste ton programme. Tout reste dans ce navigateur.'
+      ? 'Labo : ajoute des composants, place-les librement sur la planche, relie les fils à la main, puis teste ton programme. Tout reste dans ce navigateur.'
       : preset.description;
 
   return (

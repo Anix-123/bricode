@@ -217,7 +217,7 @@ export class VirtualBoard {
     this.notify();
   }
 
-  addComponent(type: ComponentType): string | null {
+  addComponent(type: ComponentType, position?: { x: number; y: number }): string | null {
     if (!COMPONENT_CATALOG.some((entry) => entry.type === type)) return null;
     let index = 1;
     while (this.components.some((component) => component.id === `${type}${index}`)) index += 1;
@@ -228,11 +228,28 @@ export class VirtualBoard {
       component.color = variant.color;
       component.label = variant.label;
     }
+    if (position) {
+      component.x = Math.max(0, Math.round(position.x));
+      component.y = Math.max(0, Math.round(position.y));
+    }
     this.components.push(component);
     this.syncComponentState();
     this.bump();
     this.notify();
     return id;
+  }
+
+  /** Déplace un composant sur le canevas du labo (les fils suivent leurs bornes). */
+  moveComponent(id: string, x: number, y: number): void {
+    const component = this.components.find((c) => c.id === id);
+    if (!component) return;
+    const nextX = Math.max(0, Math.round(x));
+    const nextY = Math.max(0, Math.round(y));
+    if (component.x === nextX && component.y === nextY) return;
+    component.x = nextX;
+    component.y = nextY;
+    this.bump();
+    this.notify();
   }
 
   removeComponent(id: string): void {

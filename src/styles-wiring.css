@@ -87,7 +87,7 @@
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: none;
 }
 
 .term:focus-visible {
@@ -153,13 +153,22 @@
   transform: translate(-50%, -50%);
 }
 
+/* Pastilles d'état des broches, à la manière de Wokwi : rouge HIGH, bleu LOW, orange PWM. */
+.sim-canvas {
+  --pin-high: #ff4b3e;
+  --pin-low: #2f6fed;
+  --pin-pwm: #ff9a2e;
+  --pin-power: #e04a3a;
+  --pin-gnd: #33413d;
+}
+
 .term-board .term-dot {
   width: 9px;
   height: 9px;
-  background: rgba(255, 255, 255, 0.55);
+  background: #b9b3a4;
   box-shadow: inset 0 0 0 1px rgba(24, 35, 31, 0.35);
-  opacity: 0.55;
-  transition: transform 0.12s, opacity 0.12s;
+  opacity: 0.6;
+  transition: transform 0.12s, opacity 0.12s, background 0.12s;
 }
 
 .term-board:hover .term-dot,
@@ -168,8 +177,82 @@
   transform: scale(1.25);
 }
 
-.term-board.is-wired .term-dot {
+.term-board.is-wired .term-dot,
+.term-board.is-pending .term-dot {
   opacity: 1;
+}
+
+.term-board.pin-high .term-dot {
+  background: var(--pin-high);
+  box-shadow: inset 0 0 0 1px rgba(120, 20, 10, 0.35), 0 0 6px rgba(255, 75, 62, 0.75);
+  opacity: 1;
+}
+
+.term-board.pin-low .term-dot {
+  background: var(--pin-low);
+  box-shadow: inset 0 0 0 1px rgba(10, 30, 90, 0.35), 0 0 6px rgba(47, 111, 237, 0.65);
+  opacity: 1;
+}
+
+.term-board.pin-pwm .term-dot {
+  background: var(--pin-pwm);
+  box-shadow: inset 0 0 0 1px rgba(120, 60, 10, 0.35), 0 0 6px rgba(255, 154, 46, 0.7);
+  opacity: 1;
+}
+
+.term-board.pin-power .term-dot {
+  background: var(--pin-power);
+  box-shadow: inset 0 0 0 1px rgba(120, 20, 10, 0.35);
+  opacity: 1;
+}
+
+.term-board.pin-gnd .term-dot {
+  background: var(--pin-gnd);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  opacity: 1;
+}
+
+.pin-legend {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 1px solid #e6dccb;
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.9);
+  color: #6f6b5f;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.pin-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.legend-dot.pin-high {
+  background: var(--pin-high);
+}
+
+.legend-dot.pin-low {
+  background: var(--pin-low);
+}
+
+.legend-dot.pin-pwm {
+  background: var(--pin-pwm);
 }
 
 .term-board.is-pending {
@@ -217,9 +300,101 @@
   cursor: pointer;
 }
 
-.sim-parts {
-  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+/* Canevas du montage : une planche à points, façon Wokwi. */
+.sim-canvas {
+  position: relative;
+  border: 1px solid #e8dece;
+  border-radius: 18px;
+  background-color: #f4eddf;
+  background-image: radial-gradient(rgba(24, 35, 31, 0.14) 1.1px, transparent 1.1px);
+  background-size: 16px 16px;
+}
+
+.sim-canvas:not(.is-lab) {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
+  padding: 10px 12px 12px;
+}
+
+.sim-canvas.is-lab {
+  overflow: hidden;
+}
+
+.sim-canvas.is-lab .board-wrap {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 1;
+  width: min(calc(100% - 16px), 352px);
+  margin: 0;
+  transform: translateX(-50%);
+}
+
+.sim-parts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.sim-parts > .part-slot {
+  flex: 0 1 152px;
+  min-width: 132px;
+}
+
+.part-slot.part-slot-canvas {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.part-slot-canvas.is-dragging {
+  z-index: 5;
+  cursor: grabbing;
+}
+
+.part-slot-canvas.is-dragging .part {
+  border-color: #bfae94;
+  box-shadow: 0 18px 30px -18px rgba(24, 35, 31, 0.55);
+}
+
+.part-grip {
+  position: absolute;
+  top: -7px;
+  left: -6px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid #e2d8c6;
+  border-radius: 50%;
+  background: #fffdf8;
+  color: #8a7d6a;
+  box-shadow: 0 3px 8px -4px rgba(24, 35, 31, 0.4);
+  cursor: grab;
+  touch-action: none;
+}
+
+.part-slot-canvas.is-dragging .part-grip {
+  cursor: grabbing;
+}
+
+.wire-preview-line {
+  fill: none;
+  stroke: var(--orange);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 7 6;
+  opacity: 0.85;
+}
+
+.wire-preview-dot {
+  fill: var(--orange);
 }
 
 .part {

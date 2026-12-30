@@ -41,6 +41,19 @@ export function endKey(end: WireEnd): string {
   return end.kind === 'board' ? `board:${end.pin}` : `part:${end.part}:${end.terminal}`;
 }
 
+/** Inverse de `endKey` : retrouve la borne à partir de sa clé (« board:8 », « part:led1:anode »). */
+export function parseEndKey(key: string): WireEnd | null {
+  if (key.startsWith('board:')) {
+    const pin = key.slice('board:'.length);
+    return BOARD_TERMINAL_IDS.includes(pin) ? boardEnd(pin) : null;
+  }
+  if (key.startsWith('part:')) {
+    const [, part, terminal] = key.split(':');
+    return part && terminal ? partEnd(part, terminal) : null;
+  }
+  return null;
+}
+
 export function boardEnd(pin: string): WireEnd {
   return { kind: 'board', pin };
 }

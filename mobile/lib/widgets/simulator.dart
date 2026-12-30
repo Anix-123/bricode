@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data/curriculum.dart';
@@ -42,6 +43,37 @@ Color wireColor(Wire wire) {
   if (wire.from.isBoard) return boardWireColor(wire.from.pin!);
   if (wire.to.isBoard) return boardWireColor(wire.to.pin!);
   return const Color(0xFF64748B);
+}
+
+/// Couleur d'état d'une broche de la carte, à la manière de Wokwi :
+/// rouge HIGH, bleu LOW, orange PWM, rouge pour l'alimentation et sombre pour GND.
+Color? boardPinStateColor(String pin, bool running, VirtualBoard board) {
+  if (!running) return null;
+  if (pin == '5V' || pin == '3V3') return const Color(0xFFE04A3A);
+  if (pin == 'GND') return const Color(0xFF33413D);
+  final number = normalizePin(pin);
+  final mode = board.pinModes[number];
+  if (mode == 1) {
+    final output = board.outputs[number] ?? 0;
+    if (output >= 250) return const Color(0xFFFF4B3E);
+    if (output <= 0) return const Color(0xFF2F6FED);
+    return const Color(0xFFFF9A2E);
+  }
+  if (mode == 2) return const Color(0xFFFF4B3E);
+  return null;
+}
+
+Path _dashedPath(Path source, {double dash = 7, double gap = 5}) {
+  final result = Path();
+  for (final metric in source.computeMetrics()) {
+    var distance = 0.0;
+    while (distance < metric.length) {
+      final next = math.min(distance + dash, metric.length);
+      result.addPath(metric.extractPath(distance, next), Offset.zero);
+      distance = next + gap;
+    }
+  }
+  return result;
 }
 
 String partPinText(SimComponent component, List<Wire> wires) {
@@ -162,8 +194,87 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
   final GlobalKey _boardKey = GlobalKey();
   double _boardScale = 1;
   DateTime _blockTerminalsUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  WireEnd? _wireDragEnd;
+  Offset? _lastDragGlobal;
+  Offset? _pointer;
+  bool _wireDragMoved = false;
 
   VirtualBoard get board => widget.board;
+
+  Offset? _toStage(Offset global) {
+    final box = _stageKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.globalToLocal(global);
+  }
+
+  /// Début d'un fil tiré depuis une borne : le fil élastique suit le doigt.
+  void _beginWireDrag(WireEnd end, Offset global) {
+    _wireDragEnd = end;
+    _lastDragGlobal = global;
+    _wireDragMoved = false;
+    final local = _toStage(global);
+    if (mounted) setState(() => _pointer = local);
+  }
+
+  void _updateWireDrag(Offset global) {
+    if (_wireDragEnd == null) return;
+    _lastDragGlobal = global;
+    _wireDragMoved = true;
+    final local = _toStage(global);
+    if (local != _pointer && mounted) setState(() => _pointer = local);
+  }
+
+  /// Fin du glissement : si le doigt s'arrête sur une autre borne, le fil est créé.
+  void _endWireDrag() {
+    final from = _wireDragEnd;
+    final moved = _wireDragMoved;
+    final global = _lastDragGlobal;
+    _wireDragEnd = null;
+    _lastDragGlobal = null;
+    _wireDragMoved = false;
+    WireEnd? target;
+    if (from != null && moved && global != null) {
+      final local = _toStage(global);
+      if (local != null) {
+        var best = 24.0 * 24.0;
+        for (final entry in _positions.entries) {
+          if (entry.key == from.key) continue;
+          final delta = entry.value - local;
+          final d = delta.dx * delta.dx + delta.dy * delta.dy;
+          if (d <= best) {
+            best = d;
+            target = _wireEndFromKey(entry.key);
+          }
+        }
+      }
+    }
+    if (from != null && target != null) {
+      _pending = null;
+      board.addWire(from, target);
+    }
+    if (mounted) setState(() => _pointer = null);
+  }
+
+  void _cancelWireDrag() {
+    _wireDragEnd = null;
+    _lastDragGlobal = null;
+    _wireDragMoved = false;
+    if (_pointer != null && mounted) setState(() => _pointer = null);
+  }
+
+  /// Pin de la carte le plus proche d'une position globale (dans 20 unités du dessin).
+  String? _pinNearGlobal(Offset global) {
+    final box = _boardKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize || box.size.width == 0) return null;
+    return _nearestBoardPin(box.globalToLocal(global));
+  }
+
+  WireEnd? _wireEndFromKey(String key) {
+    if (key.startsWith('board:')) return WireEnd.board(key.substring('board:'.length));
+    final parts = key.split(':');
+    if (parts.length == 3 && parts[0] == 'part') return WireEnd.part(parts[1], parts[2]);
+    return null;
+  }
 
   GlobalKey _keyFor(String key) => _terminalKeys.putIfAbsent(key, () => GlobalKey());
 
@@ -189,9 +300,9 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
     setState(() => _pending = null);
   }
 
-  void _onBoardTap(TapUpDetails details) {
+  String? _nearestBoardPin(Offset localPosition) {
     final scale = _boardScale == 0 ? 1.0 : _boardScale;
-    final local = Offset(details.localPosition.dx / scale, details.localPosition.dy / scale);
+    final local = Offset(localPosition.dx / scale, localPosition.dy / scale);
     String? nearest;
     var best = 20.0 * 20.0;
     for (final pin in boardTerminalIds) {
@@ -204,6 +315,11 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
         nearest = pin;
       }
     }
+    return nearest;
+  }
+
+  void _onBoardTap(TapUpDetails details) {
+    final nearest = _nearestBoardPin(details.localPosition);
     if (nearest != null) _onTerminal(WireEnd.board(nearest));
   }
 
@@ -329,6 +445,14 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
     final wires = board.wires;
     final pendingKey = _pending?.key;
     final diagnostics = board.diagnostics;
+    final pinColors = <String, Color>{};
+    if (running) {
+      for (final pin in boardTerminalIds) {
+        final color = boardPinStateColor(pin, running, board);
+        if (color != null) pinColors['board:$pin'] = color;
+      }
+    }
+    final dragEnd = _wireDragEnd;
 
     return Listener(
       key: _stageKey,
@@ -354,10 +478,29 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
                         constraints: const BoxConstraints(maxWidth: 340),
                         child: AspectRatio(
                           aspectRatio: 360 / 224,
-                          child: GestureDetector(
+                          child: RawGestureDetector(
                             key: _boardKey,
                             behavior: HitTestBehavior.opaque,
-                            onTapUp: _onBoardTap,
+                            gestures: <Type, GestureRecognizerFactory>{
+                              TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                                TapGestureRecognizer.new,
+                                (instance) => instance.onTapUp = _onBoardTap,
+                              ),
+                              // Pan limité aux abords d'une broche : ailleurs, la page défile normalement.
+                              _PinPanGestureRecognizer: GestureRecognizerFactoryWithHandlers<_PinPanGestureRecognizer>(
+                                () => _PinPanGestureRecognizer(pinAt: _pinNearGlobal),
+                                (instance) {
+                                  instance.gestureSettings = const DeviceGestureSettings(touchSlop: 2);
+                                  instance.onStart = (details) {
+                                    final pin = instance.pin;
+                                    if (pin != null) _beginWireDrag(WireEnd.board(pin), details.globalPosition);
+                                  };
+                                  instance.onUpdate = (details) => _updateWireDrag(details.globalPosition);
+                                  instance.onEnd = (_) => _endWireDrag();
+                                  instance.onCancel = _cancelWireDrag;
+                                },
+                              ),
+                            },
                             child: ArduinoBoard(led13: led13, powered: running),
                           ),
                         ),
@@ -385,7 +528,15 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
           Positioned.fill(
             child: IgnorePointer(
               child: CustomPaint(
-                painter: _WiresPainter(wires: wires, positions: _positions, pendingKey: pendingKey),
+                painter: _WiresPainter(
+                  wires: wires,
+                  positions: _positions,
+                  pendingKey: pendingKey,
+                  boardPinColors: pinColors,
+                  previewFrom: dragEnd == null ? null : _positions[dragEnd.key],
+                  previewTo: dragEnd == null ? null : _pointer,
+                  running: running,
+                ),
               ),
             ),
           ),
@@ -624,7 +775,7 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              'Touche une borne puis une autre pour ajouter un fil. Touche un fil pour l’enlever.',
+              'Glisse d’une borne à une autre pour créer un fil, ou touche deux bornes. Touche un fil pour l’enlever.',
               style: kBody.copyWith(fontSize: 12.5, color: AppColors.muted),
             ),
           ),
@@ -793,11 +944,18 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
       button: true,
       selected: pending,
       label: '$semanticsLabel${wire != null ? ' (reliée)' : ' (libre)'}',
-      child: GestureDetector(
-        key: _keyFor(key),
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _onTerminal(end),
-        child: Container(
+      // Un seuil de glissement très court : tirer un fil depuis une borne ne fait jamais défiler la page.
+      child: MediaQuery(
+        data: MediaQuery.of(context).copyWith(gestureSettings: const DeviceGestureSettings(touchSlop: 2)),
+        child: GestureDetector(
+          key: _keyFor(key),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _onTerminal(end),
+          onPanStart: (details) => _beginWireDrag(end, details.globalPosition),
+          onPanUpdate: (details) => _updateWireDrag(details.globalPosition),
+          onPanEnd: (_) => _endWireDrag(),
+          onPanCancel: _cancelWireDrag,
+          child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
           decoration: BoxDecoration(
             color: bg,
@@ -827,6 +985,7 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),
@@ -1211,15 +1370,56 @@ class _SimulatorPanelState extends State<SimulatorPanel> {
   }
 }
 
+/// Reconnaît un glissement qui démarre près d'une broche de la carte.
+class _PinPanGestureRecognizer extends PanGestureRecognizer {
+  _PinPanGestureRecognizer({required this.pinAt});
+
+  final String? Function(Offset globalPosition) pinAt;
+
+  /// Broche touchée au début du geste.
+  String? pin;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) {
+    if (!super.isPointerAllowed(event)) return false;
+    pin = pinAt(event.position);
+    return pin != null;
+  }
+}
+
 class _WiresPainter extends CustomPainter {
-  _WiresPainter({required this.wires, required this.positions, required this.pendingKey});
+  _WiresPainter({
+    required this.wires,
+    required this.positions,
+    required this.pendingKey,
+    required this.boardPinColors,
+    required this.previewFrom,
+    required this.previewTo,
+    required this.running,
+  });
 
   final List<Wire> wires;
   final Map<String, Offset> positions;
   final String? pendingKey;
+  final Map<String, Color> boardPinColors;
+  final Offset? previewFrom;
+  final Offset? previewTo;
+  final bool running;
+
+  static const Color _idleDot = Color(0xFFB9B3A4);
 
   @override
   void paint(Canvas canvas, Size size) {
+    // Pastilles d'état des broches (comme Wokwi) : rouge HIGH, bleu LOW, orange PWM.
+    if (running) {
+      for (final entry in positions.entries) {
+        if (!entry.key.startsWith('board:')) continue;
+        final color = boardPinColors[entry.key];
+        if (color == null) continue;
+        canvas.drawCircle(entry.value, 5.6, Paint()..color = const Color(0xFFFFFFFF));
+        canvas.drawCircle(entry.value, 4.0, Paint()..color = color);
+      }
+    }
     for (final wire in wires) {
       final a = positions[wire.from.key];
       final b = positions[wire.to.key];
@@ -1248,8 +1448,16 @@ class _WiresPainter extends CustomPainter {
         if (!seen.add(end.key)) continue;
         final point = positions[end.key];
         if (point == null) continue;
-        canvas.drawCircle(point, 6, Paint()..color = const Color(0xFFFFFFFF));
-        canvas.drawCircle(point, 4, Paint()..color = wireColor(wire));
+        final color = wireColor(wire);
+        if (end.isBoard) {
+          // Anneau de la couleur du fil autour de la pastille d'état de la broche.
+          canvas.drawCircle(point, 7.0, Paint()..color = const Color(0xFFFFFFFF));
+          canvas.drawCircle(point, 6.2, Paint()..color = color);
+          canvas.drawCircle(point, 4.0, Paint()..color = boardPinColors[end.key] ?? _idleDot);
+        } else {
+          canvas.drawCircle(point, 6, Paint()..color = const Color(0xFFFFFFFF));
+          canvas.drawCircle(point, 4, Paint()..color = color);
+        }
       }
     }
     final pending = pendingKey;
@@ -1266,11 +1474,31 @@ class _WiresPainter extends CustomPainter {
         );
       }
     }
+    // Fil élastique pendant un glissement d'une borne vers une autre.
+    final from = previewFrom;
+    final to = previewTo;
+    if (from != null && to != null) {
+      canvas.drawPath(
+        _dashedPath(wirePath(from, to)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(0xFFFF6B35),
+      );
+      canvas.drawCircle(to, 4.5, Paint()..color = const Color(0xFFFF6B35));
+    }
   }
 
   @override
   bool shouldRepaint(covariant _WiresPainter oldDelegate) =>
-      oldDelegate.wires != wires || oldDelegate.positions != positions || oldDelegate.pendingKey != pendingKey;
+      oldDelegate.wires != wires ||
+      oldDelegate.positions != positions ||
+      oldDelegate.pendingKey != pendingKey ||
+      oldDelegate.boardPinColors != boardPinColors ||
+      oldDelegate.previewFrom != previewFrom ||
+      oldDelegate.previewTo != previewTo ||
+      oldDelegate.running != running;
 }
 
 class _ServoPainter extends CustomPainter {
