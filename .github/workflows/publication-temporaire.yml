@@ -53,14 +53,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v1.0.2 /tmp/bricode.apk --target main --title "Bricode v1.0.2" --notes "Nouvelle version de l'application Android et du site.
+          cat > /tmp/notes.md <<'EOF'
+          Nouvelle version de l'application Android et du site.
 
-- Simulateur inspire de Wokwi : canevas libre en mode Labo (deplace les composants a la main), cablage en glissant d'une borne a une autre avec un fil elastique, clic sur deux bornes toujours possible.
-- Pastilles d'etat des broches pendant l'execution (HIGH rouge, LOW bleu, PWM orange) et anneau de couleur du fil autour des bornes.
-- Application Android : memes pastilles et meme cablage au glisser, sans voler le defilement de la page.
-- Site : https://anix-123.github.io/bricode/
+          - Simulateur inspire de Wokwi : canevas libre en mode Labo (deplace les composants a la main), cablage en glissant d'une borne a une autre avec un fil elastique, clic sur deux bornes toujours possible.
+          - Pastilles d'etat des broches pendant l'execution (HIGH rouge, LOW bleu, PWM orange) et anneau de couleur du fil autour des bornes.
+          - Application Android : memes pastilles et meme cablage au glisser, sans voler le defilement de la page.
+          - Site : https://anix-123.github.io/bricode/
 
-APK : bricode.apk (version 1.0.2, versionCode 3). Signe avec la cle de debogage Android : installation manuelle uniquement.
+          APK : bricode.apk (version 1.0.2, versionCode 3). Signe avec la cle de debogage Android : installation manuelle uniquement.
 
-SHA-256 : $APK_SHA256"
+          SHA-256 : PLACEHOLDER
+          EOF
+          sed -i "s/PLACEHOLDER/$APK_SHA256/" /tmp/notes.md
+          gh release create v1.0.2 /tmp/bricode.apk --target main --title "Bricode v1.0.2" --notes-file /tmp/notes.md
           gh workflow run deploy-pages.yml --ref main
