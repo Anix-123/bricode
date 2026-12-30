@@ -3,9 +3,9 @@ name: Publication temporaire
 on:
   workflow_dispatch:
     inputs:
-      source_url:
+      source_page:
         required: true
-      apk_url:
+      apk_page:
         required: true
 
 permissions:
@@ -24,7 +24,9 @@ jobs:
       - name: Appliquer les sources
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/source.tgz "${{ inputs.source_url }}"
+          direct=$(curl -fsSL "${{ inputs.source_page }}" | grep -oE 'https://tmpfiles\.org/dl/[^"]+' | head -1)
+          test -n "$direct"
+          curl -fsSL -o /tmp/source.tgz "$direct"
           tar -xzf /tmp/source.tgz -C .
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -39,9 +41,11 @@ jobs:
       - name: Telecharger l'APK
         run: |
           set -euo pipefail
-          curl -fsSL -o /tmp/bricode.apk "${{ inputs.apk_url }}"
+          direct=$(curl -fsSL "${{ inputs.apk_page }}" | grep -oE 'https://tmpfiles\.org/dl/[^"]+' | head -1)
+          test -n "$direct"
+          curl -fsSL -o /tmp/bricode.apk "$direct"
           ls -l /tmp/bricode.apk
-          sha256sum /tmp/bricode.apk
+          file /tmp/bricode.apk
           echo "APK_SHA256=$(sha256sum /tmp/bricode.apk | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: Creer la release
