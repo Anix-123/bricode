@@ -1,5 +1,10 @@
 # Bricode
 
+[![Déploiement du site](https://img.shields.io/github/actions/workflow/status/Anix-123/bricode/deploy-pages.yml?branch=main&label=site)](https://anix-123.github.io/bricode/)
+[![Licence : MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+[![Technologies : React, TypeScript, Flutter](https://img.shields.io/badge/tech-React%20%7C%20TypeScript%20%7C%20Flutter-blue)](#)
+[![Dernier commit](https://img.shields.io/github/last-commit/Anix-123/bricode?label=mise%20%C3%A0%20jour)](https://github.com/Anix-123/bricode/commits/main)
+
 Apprendre les bases de l'Arduino avec un IDE et un simulateur, hors ligne.
 
 Le dépôt contient deux applications qui partagent le même programme :
