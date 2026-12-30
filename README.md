@@ -11,31 +11,31 @@ Le dépôt contient deux applications qui partagent le même programme :
 
 ```
 .
-├── index.html                 page d'entrée de l'application web
-├── public/                    favicon et icônes
-├── shared/curriculum.mjs      programme commun (source de vérité)
-├── scripts/                   scripts de génération (icônes, curriculum)
-├── src/                       application web (React + TypeScript + Vite)
-│   ├── components/            composants d'interface
-│   ├── data/                  données de l'application
-│   ├── engine/                moteur de simulation
-│   ├── pages/                 pages
-│   └── state/                 état de l'application
-├── mobile/                    application Flutter
-└── .github/workflows/         déploiement automatique sur GitHub Pages
+├── index.html            page d'entrée de l'application web
+├── public/               favicon et icônes
+├── shared/curriculum.mjs  programme commun (source de vérité)
+├── scripts/              scripts de génération (icônes, curriculum)
+├── src/                  application web (React + TypeScript + Vite)
+│   ├── components/       composants d'interface
+│   ├── data/             données de l'application
+│   ├── engine/           moteur de simulation
+│   ├── pages/            pages
+│   └── state/            état de l'application
+├── mobile/               application Flutter
+└── .github/workflows/    déploiement automatique sur GitHub Pages
 ```
 
 ## Application web
 
-Prérequis : Node.js 20 ou plus récent.
+Prérequis : Node.js 20.19 ou plus récent (ou 22.12 et plus).
 
 ```bash
 npm install
-npm run dev     # serveur de développement
-npm run build   # version de production
+npm run dev    # serveur de développement
+npm run build  # version de production
 ```
 
-Les scripts exacts sont dans `package.json`.
+Les scripts exacts sont dans `package.json` (`dev`, `build`, `preview`, `test`, `typecheck`).
 
 ## Application mobile
 
@@ -51,6 +51,6 @@ flutter run
 
 Le site web est déployé sur GitHub Pages par `.github/workflows/deploy-pages.yml` à chaque envoi sur `main`.
 
-## Licence
+## License
 
 MIT — voir [LICENSE](LICENSE).
